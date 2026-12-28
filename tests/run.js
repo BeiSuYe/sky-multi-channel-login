@@ -305,6 +305,15 @@ function m233SeedStore(extra) {
       html.indexOf("var accts=c?tileAccounts(c,viewEntry):[];") >= 0 &&
       html.indexOf("enableAccount(viewChannel,pick.id)") >= 0 &&
       html.indexOf('data-tile");setMode') < 0);
+    check("未登录渠道提示当前选择请添加账号、有账号不显示",
+      html.indexOf("当前选择 ") >= 0 &&
+      html.indexOf(" 渠道，请添加账号") >= 0 &&
+      html.indexOf('class=\\"selhint\\"') >= 0 &&
+      html.indexOf("else html=") >= 0 &&
+      html.indexOf("未保存账号，点右上角添加") < 0);
+    check("多账号瓷砖副标显示账号数与生效昵称",
+      html.indexOf('accts.length+"个账号"') >= 0 &&
+      html.indexOf('"生效中"+(act') >= 0);
     check("单账号下拉点击/聚焦触发启用且失败有提示",
       html.indexOf("acctSel.onclick=enableFromSelect") >= 0 &&
       html.indexOf("acctSel.onfocus=enableFromSelect") >= 0 &&
@@ -1344,6 +1353,21 @@ function m233SeedStore(extra) {
       { channel: "huawei", id: "huawei:nope" }, { store: sel.store });
     check("select 不存在账号拒绝且不改模式",
       bad.payload.ok === false && stateOf(bad.store).activeMode === "huawei");
+    // 多账号：同渠道两个账号并存，点选第二个启用且不丢第一个
+    const multi = seedState({ activeMode: "official",
+      accounts: { huawei: [
+        { id: "huawei:u1", uid: "u1", nick: "号一",
+          cred: { serviceToken: "st-11111111111111111111" }, updatedAt: 1 },
+        { id: "huawei:u2", uid: "u2", nick: "号二",
+          cred: { serviceToken: "st-22222222222222222222" }, updatedAt: 2 }] },
+      selected: { huawei: "huawei:u1" } });
+    const sel2 = await panelApi("/api/account/select",
+      { channel: "huawei", id: "huawei:u2" }, { store: multi });
+    const hw = sel2.payload.channels.filter(c => c.id === "huawei")[0];
+    check("多账号点选启用第二个且两账号并存",
+      sel2.payload.activeMode === "huawei" && hw.accounts.length === 2 &&
+      hw.accounts.filter(a => a.selected)[0].id === "huawei:u2" &&
+      stateOf(sel2.store).accounts.huawei.length === 2);
     // 切官服清 pending
     const armed = await runScenario({ store: sel.store,
       request: mpayReq("/mpay/api/qrcode/create_login?jf_game_id=ma75"),
@@ -1585,8 +1609,8 @@ function m233SeedStore(extra) {
       matches.length === 12 &&
       names.filter(n => n === "sky-multi-channel-login").length >= 12 &&
       !/^\s{6}script:/m.test(ov));
-    check("覆写版本 1.6.3、同域脚本地址、interval 21600 与面板 query 入口",
-      ov.includes("version: 1.6.3") &&
+    check("覆写版本 1.6.4、同域脚本地址、interval 21600 与面板 query 入口",
+      ov.includes("version: 1.6.4") &&
       ov.includes("url: https://axing817.github.io/sky-multi-channel-login/sky-multi-channel-login.js") &&
       !ov.includes("raw.githubusercontent") &&
       ov.includes("interval: 21600") &&
@@ -1630,7 +1654,7 @@ function m233SeedStore(extra) {
     // 渠道瓷砖副标：无账号显示「未登录」，未实测渠道追加「· 未实测」
     check("渠道瓷砖无账号副标未登录",
       SCRIPT.includes('("未登录"+(c.tested?"":" · 未实测"))') &&
-      SCRIPT.includes('active?"生效中"'));
+      SCRIPT.includes('active?("生效中"+(act'));
   }
   {
     // QQ JS 转义解码存在且 ptuiCB 双引号形态
