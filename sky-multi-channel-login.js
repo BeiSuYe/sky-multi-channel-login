@@ -2247,7 +2247,7 @@ var _honor = {
         var dev = _honorDevice(ctx);
         var xml = '<?xml version="1.0" encoding="UTF-8"?><LoginByQrCodeReq>' +
           "<version>" + _HONOR.ifaceVer + "</version>" +
-          "<accountType>" + _honorXmlEsc(scan.accountType === undefined ? "0" : scan.accountType) + "</accountType>" +
+          "<accountType>" + _honorXmlEsc(scan.accountType || "0") + "</accountType>" +
           "<userAccount>" + _honorXmlEsc(scan.userAccount || "") + "</userAccount>" +
           "<userID>" + _honorXmlEsc(scan.userID) + "</userID>" +
           "<qrCode>" + _honorXmlEsc(session.qrCode || "") + "</qrCode>" +
@@ -2441,7 +2441,7 @@ var _vivo = {
     var captured = session.captured || {};
     var cookie = captured.cookie || session.cookie || "";
     var capturedOpenId = _caStr(captured.openid || captured.openId || session.openid || "");
-    if (!cookie) {
+    if (!cookie && !capturedOpenId) {
       done(null, { status: "waiting", message: "等待 vivo 网页登录完成", session: session });
       return;
     }
@@ -2556,8 +2556,18 @@ var _vivo = {
   },
 
   prepare: function (ctx, account, done) {
-    if (!account || !account.cred || !account.cred.cookie || !account.cred.subOpenId) {
+    if (!account || !account.cred || !account.cred.subOpenId) {
       done(_caErr("vivo.prepare", "未保存 vivo 凭证，请先网页登录"), null);
+      return;
+    }
+    if (!account.cred.cookie && account.cred.openToken) {
+      var cred0 = account.cred;
+      var realname0 = JSON.stringify({ realname_type: 0, age: 22 });
+      ctx.logDiag("nearme_vivo", "vivo.prepare", true, "Cookie 为空，沿用缓存 openToken");
+      done(null, _caPrepareOut("nearme_vivo", _VIVO.sdkVersion, cred0.subOpenId,
+        cred0.openToken,
+        { is_unisdk_guest: 0, get_access_token: "1", realname: realname0 },
+        { realname: realname0 }, true));
       return;
     }
     var cred = account.cred;
@@ -3133,7 +3143,10 @@ function chB_collectCookies(res, jar) {
     for (var j = 0; j < ones.length; j++) {
       var first = ones[j].split(";")[0];
       var eq = first.indexOf("=");
-      if (eq > 0) jar[first.slice(0, eq).trim()] = first.slice(eq + 1).trim();
+      if (eq > 0) {
+        var cval = first.slice(eq + 1).trim();
+        if (cval) jar[first.slice(0, eq).trim()] = cval;
+      }
     }
   }
   return jar;
@@ -3731,8 +3744,8 @@ function chB_decodeJsEscapes(s) {
 }
 
 function chB_qqAuthResult(text) {
-  var s = chB_decodeJsEscapes(text);
-  var auth = s.match(/auth:\/\/tauth\.qq\.com[^\s"'<>]*/i);
+  var s = chB_decodeJsEscapes(text).replace(/&amp;/g, "&");
+  var auth = s.match(/(?:auth|https?):\/\/[^\s"'<>]*tauth\.qq\.com[^\s"'<>]*[?&]code=[^\s"'<>]+/i);
   if (auth) {
     var q = chB_parseQuery(auth[0]);
     if (q.code) return { kind: "code", code: q.code, pf: q.pf || "", pfkey: q.pfkey || "" };
@@ -3747,7 +3760,7 @@ function chB_qqAuthResult(text) {
         accessToken: f.access_token,
         openid: f.openid,
         payToken: f.pay_token || "",
-        expiresIn: Number(f.expires_in || 0),
+        expiresIn: Number(f.expires_in || 7200),
         pf: f.pf || "",
         pfkey: f.pfkey || ""
       };
@@ -3758,7 +3771,13 @@ function chB_qqAuthResult(text) {
 
 function chB_qqParseForm(html, baseUrl) {
   var body = chB_str(html);
-  var fm = body.match(/<form\b([^>]*)>([\s\S]*?)<\/form>/i);
+  var fm = null;
+  var formRe = /<form\b([^>]*)>([\s\S]*?)<\/form>/gi;
+  var cand;
+  while ((cand = formRe.exec(body)) !== null) {
+    if (/authorize/i.test(cand[1] || "")) { fm = cand; break; }
+    if (!fm) fm = cand;
+  }
   if (!fm) return null;
   var attrs = fm[1] || "";
   var actionM = attrs.match(/action\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
@@ -3812,16 +3831,15 @@ function chB_qqGraphAuthorize(ctx, session, jar, cb) {
       autoCookie: false,
       headers: {
         "User-Agent": chB_UA_IPHONE,
-        Referer: session.mAuthUrl || "",
+        Referer: session.mAuthUrl || "https://openmobile.qq.com/",
         Cookie: chB_cookieHeader(jar),
         "Content-Type": "application/x-www-form-urlencoded"
       },
       body: chB_qs(fields)
     }, function (err, res) {
       if (err) {
-        if (jar.p_skey || jar.skey) chB_qqGraphAuthorize(ctx, session, jar, cb);
-        else cb(err);
-        return;
+        if (jar.p_skey || jar.skey) { chB_qqGraphAuthorize(ctx, session, jar, cb); return; }
+        cb(err); return;
       }
       jar = chB_collectCookies(res, jar);
       session.cookies = jar;
@@ -3837,7 +3855,8 @@ function chB_qqFollowAuth(ctx, session, startUrl, jar, cb) {
   function step(url, referer) {
     var direct = chB_qqAuthResult(url);
     if (direct) { cb(null, direct, jar); return; }
-    if ((jar.p_skey || jar.skey) && /connect\.qq\.com/.test(url)) {
+    if (!/^https?:\/\//i.test(url)) { chB_qqGraphAuthorize(ctx, session, jar, cb); return; }
+    if ((jar.p_skey || jar.skey) && /^https?:\/\/connect\.qq\.com(?:\/|$|\?)/i.test(url)) {
       chB_qqGraphAuthorize(ctx, session, jar, cb); return;
     }
     if (hops >= 6) { chB_qqGraphAuthorize(ctx, session, jar, cb); return; }
@@ -3866,13 +3885,17 @@ function chB_qqFollowAuth(ctx, session, startUrl, jar, cb) {
       var body = chB_str(res.body);
       var foundBody = chB_qqAuthResult(body);
       if (foundBody) { cb(null, foundBody, jar); return; }
-      var jump = body.match(/(?:window\.|top\.|self\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']/i) ||
-        body.match(/location\.replace\(\s*["']([^"']+)["']\s*\)/i) ||
-        body.match(/<meta[^>]+http-equiv\s*=\s*["']refresh["'][^>]+content\s*=\s*["'][^;]*;\s*url=([^"']+)["']/i);
-      if (jump) { step(chB_resolveUrl(url, chB_htmlDecode(jump[1])), url); return; }
+      var decodedBody = chB_decodeJsEscapes(body).replace(/&amp;/g, "&");
+      var jump = decodedBody.match(/(?:window\.|top\.|self\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']/i) ||
+        decodedBody.match(/location\.replace\(\s*["']([^"']+)["']\s*\)/i) ||
+        decodedBody.match(/<meta[^>]+http-equiv\s*=\s*["']refresh["'][^>]*content\s*=\s*["'][^"']*?url=([^"'\s>]+)/i);
+      if (jump) {
+        var jumpUrl = chB_resolveUrl(url, jump[1]);
+        if (jumpUrl !== url) { step(jumpUrl, url); return; }
+      }
       var form = chB_qqParseForm(body, url);
       if (form && /authorize/i.test(form.action)) {
-        if (form.fields.g_tk === undefined && (jar.p_skey || jar.skey)) {
+        if (!form.fields.g_tk && (jar.p_skey || jar.skey)) {
           var key = jar.p_skey || jar.skey;
           var gtk = 5381;
           for (var i = 0; i < key.length; i++) gtk = (gtk + (gtk << 5) + key.charCodeAt(i)) | 0;
@@ -4008,7 +4031,7 @@ function chB_parseSpki(b64) {
 
 function chB_ucPlain(ctx, device, service, data) {
   var md5u = function (s) { return ctx.md5(s).toUpperCase(); };
-  var emptyMd5 = md5u("");
+  var emptyMd5 = md5u("ffffffffffffffff"); // 原版 sola/mikasa 取值
   var ex = [
     "werewolf:" + chB_str(device.werewolf),
     "orient:L",
@@ -4552,13 +4575,10 @@ var CHANNELS_B = {
     },
 
     _startQq: function (ctx, params, done) {
-      var mAuthUrl = "https://openmobile.qq.com/oauth2.0/m_authorize?" + chB_qs({
-        client_id: chB_MYAPP.offerId,
-        scope: "all",
-        redirect_uri: "auth://tauth.qq.com/",
-        style: "qr",
-        response_type: "code"
-      });
+      // 按原版构造：redirect_uri 不编码
+      var mAuthUrl = "https://openmobile.qq.com/oauth2.0/m_authorize?client_id=" +
+        encodeURIComponent(chB_MYAPP.offerId) +
+        "&scope=all&redirect_uri=auth://tauth.qq.com/&style=qr&response_type=code";
       chB_http(ctx, "myapp", "qq_m_authorize", "GET", mAuthUrl, {
         allowStatus: true,
         autoRedirect: false,
@@ -4571,11 +4591,14 @@ var CHANNELS_B = {
         var xloginUrl = "";
         if (loc && loc.indexOf("xlogin") >= 0) xloginUrl = chB_resolveUrl(mAuthUrl, loc);
         if (!xloginUrl) {
+          // var src 是 JS 转义字符串（\x3A\x2F...），必须先解 JS 转义再解 HTML 实体
           var m = chB_str(res.body).match(/var\s+src\s*=\s*["']([^"']+)["']/i);
-          if (m) xloginUrl = chB_resolveUrl(mAuthUrl, chB_htmlDecode(m[1]));
+          if (m) xloginUrl = chB_htmlDecode(chB_decodeJsEscapes(m[1]));
         }
-        if (!xloginUrl) {
-          done(chB_err("qq_m_authorize", "QQ 授权入口未返回 xlogin 地址", res.status || 0, "no_xlogin"));
+        if (!xloginUrl || xloginUrl.indexOf("?") < 0) {
+          done(chB_err("qq_m_authorize",
+            "QQ 授权入口未返回 xlogin 地址（HTTP " + (res.status || 0) + "）",
+            res.status || 0, "no_xlogin"));
           return;
         }
         chB_http(ctx, "myapp", "qq_xlogin", "GET", xloginUrl, {
@@ -4614,11 +4637,19 @@ var CHANNELS_B = {
           }, function (err3, res3) {
             if (err3) { done(err3); return; }
             jar = chB_collectCookies(res3, jar);
-            var qm = chB_str(res3.body).match(/ptui_qrcode_CB\(\s*\{[^}]*qrcode\s*:\s*["']([^"']+)["']/i);
-            var qrcode = qm ? chB_htmlDecode(qm[1]) : "";
+            var body3 = chB_str(res3.body);
+            var qm = body3.match(/ptui_qrcode_CB\s*\(\s*(\{[\s\S]*?\})\s*\)/i);
+            var qrJson = {};
+            if (qm) { try { qrJson = JSON.parse(qm[1]); } catch (e) { qrJson = {}; } }
+            var qrcode = chB_str(qrJson.qrcode);
             if (!qrcode || !jar.qrsig) {
-              done(chB_err("qq_ptqrshow", "QQ 二维码获取失败（未拿到二维码内容或 qrsig）",
-                res3.status || 0, "no_qrcode"));
+              var why = !qrcode && !jar.qrsig ? "未拿到二维码内容和 qrsig"
+                : (!qrcode ? "未拿到二维码内容" : "未拿到 qrsig");
+              var em = chB_str(qrJson.em);
+              done(chB_err("qq_ptqrshow",
+                "QQ 二维码获取失败：" + why + "（HTTP " + (res3.status || 0) +
+                (em ? "，" + em : "") + "）",
+                res3.status || 0, !qrcode ? "no_qrcode" : "no_qrsig"));
               return;
             }
             var qi = xloginUrl.indexOf("?");
@@ -4770,7 +4801,7 @@ var CHANNELS_B = {
         session.cookies = jar;
         var body = chB_str(res.body);
         var args = [];
-        var am = body.match(/ptuiCB\(([\s\S]*)\)\s*;?\s*$/);
+        var am = body.match(/ptuiCB\s*\(([\s\S]*?)\)\s*;?/);
         if (am) {
           var re = /'((?:\\'|[^'])*)'|"((?:\\"|[^"])*)"/g;
           var m;
@@ -4779,7 +4810,8 @@ var CHANNELS_B = {
           }
         }
         if (!args.length) {
-          done(chB_err("qq_poll", "QQ 轮询响应无法解析", res.status || 0, "bad_ptui"));
+          done(null, { status: "waiting",
+            message: "等待 QQ 扫码（轮询响应暂无法解析，继续等待）", session: session });
           return;
         }
         var state = args[0];
@@ -4991,7 +5023,10 @@ var CHANNELS_B = {
           }
         }
         cred.forceRefresh = false;
-        done(null, chB_myappPrepareResult(ctx, account, cred));
+        var wxOut2 = chB_myappPrepareResult(ctx, account, cred);
+        wxOut2.liveVerified = !err && !!(chB_jsonOf(res) || {}).access_token &&
+          !(chB_jsonOf(res) || {}).errcode;
+        done(null, wxOut2);
       });
     }
   },
@@ -5035,7 +5070,7 @@ var CHANNELS_B = {
             });
             return;
           }
-          if (!retried && (hadSi || device.si)) {
+          if (!retried && !err && (hadSi || device.si)) { // 网络/解密失败不重发，避免双发验证码
             device.rsaVer = chB_UC.initialRsaVer;
             device.rsaPubKeyB64 = chB_UC.initialRsaPubKeyB64;
             device.si = "";
@@ -5275,8 +5310,8 @@ var CHANNELS_B = {
               self._createCaptcha(ctx, { phone: phone }, done);
               return;
             }
-            var data = chB_isObj(biz.data) ? biz.data : {};
-            if (Number(biz.code) !== 200 || data.success === false) {
+            var data = chB_isObj(biz.data) ? biz.data : null;
+            if (!data || Number(biz.code) !== 200 || data.success === false) {
               done(chB_m233BizError("m233_send_sms", biz, "233 短信发送失败"));
               return;
             }
@@ -5307,6 +5342,10 @@ var CHANNELS_B = {
         x = Math.round((bgW - sliderW) * Number(params.captchaRatio) * 10) / 10;
       } else {
         x = Math.round(Number(params.captchaX) * 10) / 10;
+      }
+      if (!isFinite(x) || x < 5) {
+        done(chB_err("m233_captcha_verify", "请先拖动滑块对齐缺口，再点确认发送", 0, "captcha_x"));
+        return;
       }
       chB_m233AppCall(ctx, "m233_captcha_verify", "/verification/captcha/verify", {
         token: captchaToken,
@@ -5548,7 +5587,6 @@ var CHANNELS = {};
       if (!q.openid) return null;
       const reqCookie = headerGet(req.headers || {}, "cookie") || "";
       const cookie = _caMergeSetCookie(reqCookie, (resp && resp.headers) || {});
-      if (!cookie) return null;
       return { cookie: cookie, openid: String(q.openid),
         retry: Number(q._vretry || 0) || 0 };
     }
@@ -6044,9 +6082,9 @@ function renderPanelHtml() {
 'loginMethod==="qr"?"用对应 App 扫码确认。保持本页在前台等待，不要切到后台。":',
 '$("qrraw").textContent?"二维码没生成出来，可展开原文复制，或用网页登录。保持本页在前台等待。":',
 '(r.message||"用对应 App 扫码确认。保持本页在前台等待，不要切到后台。"))}',
-'else if(r.url){showLogin("<div class=\\"form\\"><a href=\\""+esc(r.url)+"\\" target=\\"_blank\\">"+',
+'else if(r.url){showLogin("<div class=\\"form\\"><a href=\\""+esc(r.url)+"\\">"+',
 '"<button class=\\"btn primary\\" style=\\"width:100%\\">"+esc(r.urlLabel||"网页登录")+"</button></a></div>");',
-'loginMsg(r.message||"在官方页面登录后切回本页等待确认，不要关闭本页。")}',
+'loginMsg(r.message||"点下方按钮在官方页面登录，完成后自动回到本页。")}',
 'else loginMsg(r.message||"等待确认…");',
 'if(r.subAccounts&&r.subAccounts.length){',
 'showLogin("<div class=\\"form\\">"+r.subAccounts.map(function(s,i){',
