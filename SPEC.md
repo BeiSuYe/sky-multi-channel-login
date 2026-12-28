@@ -669,3 +669,102 @@ tests 含 ProxyPin mock：onRequest/onResponse 注册、面板本地应答替换
 面板路径仍为 `/sky-multi-channel-login` 前缀剥离；ProxyPin 规则 regex
 增加该面板路径，本地应答暂存替换机制不变，API 请求体发往 GitHub 前
 已中和为 `{}`。（1.6.8 起 `.com` 入口与 mgbsdk 退路入口已删除，面板只保留 github.io 唯一入口，三平台 MITM 7→6 域名、规则 12→11 条。）
+
+## 20. 同步原版 v2.1.3（1.7.0）
+
+同步范围：原版 Naptila/netease-android v2.1.0–v2.1.3 中与光遇相关的
+机制改动，逐函数对照、用自研代码表达，不整段复制原文。明确不做：
+OPPO 扫码（光遇无此渠道）、ProxyPin 修复（已放弃）、暗色跟随系统
+（保持固定暗色黑绿）、其他游戏。华为已通路径回归保护（登录/秒登
+逻辑与文案外不变）。
+
+### 20.1 vivo 扫码登录（新增）
+
+- 信封：`passport.vivo.com.cn` safe 接口。参数串（业务参数 +
+  `countryCode=CN/deviceType=pc/timeStamp/nounce=md5(ts+随机)/
+  locale=zh_CN/authcookie=1/e=3/msminv=26060500`）以
+  `k=v&...`（值 encodeURIComponent）拼接后 AES-128-CBC 加密，
+  固定 IV 为字符串 `16-Bytes--String`，随机 16 字符 hex 串作
+  AES 密钥；密钥经 vivo RSA 公钥（SPKI 常量，取自原版
+  `getVivoQrRsaPub` 处）PKCS#1 v1.5 加密。请求体
+  `encData=<密文 hex>&encKey=<base64>&encVer=1_1_2`，
+  头带 Origin/Referer/X-Requested-With 与 cookie jar。
+  响应 `enc:<hex>` 用同密钥/IV 解密为 JSON，明文 JSON 直接解析。
+  加密原语复用九游已有 `chB_aes*`/`chB_rsa*`/`chB_parseSpki`。
+- 状态机两段：`generateQRCode {QRCodeScene:"pcLogin"}` 取
+  `scanCodeNum`，二维码内容即该原串；`checkQRCodeState`：
+  15015 等待、15016 过期、0 已扫码转确认段（记 nickName/openid）；
+  `checkUserConfirm {scanCodeNum, rememberMe:true, clientId:"67"}`：
+  15021 等待确认、15016 过期、15022 手机端取消、0 成功。
+- 成功后 cookie jar 走既有 union 拉小号/选小号（指定 > 上次 >
+  第一个）/union/use 保存凭证；union 拉不到时先 GET
+  `v3/web/login/authorize?client_id=67&redirect_uri=...` 兜底
+  （合并 cookie、Location 取 openid）再重试 union。
+- 面板：vivo 登录方式改二维码+网页双选项，网页为副入口同页跳转
+  （二维码视图内亦显示「网页登录」副按钮），二维码弹窗轮询 1.8s。
+  二维码申请失败回落网页入口。MITM 域名不新增（passport 域名只由
+  脚本 `$httpClient` 直连，不拦截）。
+
+### 20.2 九游小号
+
+- 凭证新增 `serviceTicket/passportKey/mobile/subAccounts` 持久化；
+  账号主键改 `passportKey||accountId`（passportKey 优先手机号）。
+  旧条目迁移：用 `phone/mobile` 补齐 passportKey，同手机号多条
+  合并（保留选中/最新凭证、小号并集、缺失字段互补），无手机号但
+  accountId 出现在另一条 subAccounts 里的并入那条；新登录 upsert
+  按 accountId/小号列表对上旧条目并清孤儿。比原版更稳。
+- 214 自动选号：`loginBySmsCode` 返回 214 时以 serviceTicket
+  分页拉全量小号，自动选上次小号（无则第一个），带
+  serviceTicket+accountId 再次登录，不再要求面板手动选号
+  （旧选号参数兼容保留）。
+- 分页拉全量 `ucFetchAllSubAccounts`：先
+  `unifiedAccount.loginAccountSwitch`，空则
+  `unifiedAccount.pageQueryGameAccount` 第 1 页，之后按
+  totalCount 翻页（每页 10、最多 5 页）；小号标签由
+  accountRemark/description/subDescription/accountRoleInfo/
+  accountAlias 去重取前两段。任一步失败保留已有数据。
+- 面板小号下拉（>1 显示）+ `/api/uc_sub` 切小号
+  （`loginByServiceTicket`，缺 serviceTicket 时提示重新短信登录）。
+- prepare 两级续期：`ucid.user.refreshLogin` 失败再
+  `unifiedAccount.loginByServiceTicket`；刷新验证（forceRefresh）
+  成功后同步小号列表并在消息中报个数。两级都失败沿用缓存 sid
+  （验证判过期，不假阳性）。
+
+### 20.3 荣耀未授权确认授权
+
+silent_token 换码错误码 1301（`error`/`sub_error`）时 poll 返回
+`need_grant`，凭证暂存服务端 pendingLogin 5 分钟；面板弹窗显示
+「确认授权」按钮，点击以 `confirm=1` 带
+`isPermissionGranted=1` 重试聚合。失败保留暂存与按钮可重试；
+关弹窗/切渠道走 `/api/login/cancel` 清暂存；过期返回 expired。
+续期（prepare）路径永不自动带授权标志。
+
+### 20.4 切回标签页恢复轮询
+
+所有二维码轮询渠道共用：`visibilitychange`（非 hidden）/
+`pageshow`/`focus` 触发立即补轮询，300ms 节流；单次轮询
+AbortController 10s 超时；序号（pollSeq）防竞态，旧响应丢弃；
+关弹窗/切渠道取消在途请求并停轮询。
+
+### 20.5 文案
+
+华为/荣耀扫码提示弱化品牌手机说法：「任意手机扫码，或点
+「网页登录」登录华为/荣耀账号」；按钮文案统一「网页登录」
+（QQ 一键授权保留括注）。
+
+### 20.6 手动检查更新
+
+页脚「检查更新」按钮手动触发（不自动检查）：面板 fetch 自研版
+同域 `https://beisuye.github.io/sky-multi-channel-login/version.json`
+（仓库根目录 `version.json`，含 `version/summary/changelog`），
+查询串时间戳 + `cache:"no-store"` 强制绕缓存，AbortController
+8s 超时；与当前脚本版本数值比较，三种 toast：已是最新版本 /
+发现新版本 vX / 检查失败。绝不指向原版地址。version.json 为同域
+静态文件，面板规则不拦截、真实上游应答。
+
+### 20.7 待真机验证（1.7.0 新增）
+
+vivo 扫码全链（生成/扫码/确认/union/秒登）、九游 214 自动选号与
+小号下拉切号及两级续期、荣耀 1301 确认授权、切回标签页补轮询
+手感、检查更新在代理开启/关闭两种状态下的结果。华为登录与秒登
+回归确认不受影响。

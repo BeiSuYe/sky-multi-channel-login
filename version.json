@@ -1,0 +1,12 @@
+{
+  "version": "1.7.0",
+  "summary": "同步原版 v2.1.3：vivo 扫码登录、九游小号切换、荣耀确认授权、切回标签页恢复轮询、手动检查更新",
+  "changelog": [
+    "vivo 新增二维码登录（passport safe 信封 + 两段状态机），网页登录保留为同页副入口，成功后走 union 拉小号/选小号",
+    "九游小号：serviceTicket 持久化、214 自动选号（上次小号优先）、分页拉全量小号、面板小号下拉切号、prepare 两级续期（refreshLogin → loginByServiceTicket），账号主键改 passportKey 并合并旧条目",
+    "荣耀未授权（1301）返回确认授权：暂存凭证 5 分钟，面板「确认授权」按钮重试，关弹窗清暂存，续期不自动授权",
+    "切回标签页恢复二维码轮询：visibilitychange/pageshow/focus 立即补轮询，300ms 节流，10s 超时取消，序号防竞态",
+    "华为/荣耀扫码提示改为任意手机扫码或网页登录，统一「网页登录」按钮文案",
+    "页脚新增手动「检查更新」，只查自研版 version.json"
+  ]
+}
