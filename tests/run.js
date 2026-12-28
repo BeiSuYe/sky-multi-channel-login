@@ -1609,11 +1609,11 @@ function m233SeedStore(extra) {
       matches.length === 12 &&
       names.filter(n => n === "sky-multi-channel-login").length >= 12 &&
       !/^\s{6}script:/m.test(ov));
-    check("覆写版本 1.6.4、同域脚本地址、interval 21600 与面板 query 入口",
-      ov.includes("version: 1.6.4") &&
-      ov.includes("url: https://axing817.github.io/sky-multi-channel-login/sky-multi-channel-login.js") &&
+    check("覆写版本 1.6.5、同域脚本地址带 ?v=1.6.5 防缓存、interval 3600 与面板 query 入口",
+      ov.includes("version: 1.6.5") &&
+      ov.includes("url: https://axing817.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.6.5") &&
       !ov.includes("raw.githubusercontent") &&
-      ov.includes("interval: 21600") &&
+      ov.includes("interval: 3600") && !ov.includes("interval: 21600") &&
       !ov.includes("muse.ai") && ov.includes("(?:[/?].*)?$") &&
       ov.includes("require-body: false"));
     const mitm = ov.split("mitm:")[1].split("force-http-engine:")[0];
@@ -1635,15 +1635,20 @@ function m233SeedStore(extra) {
       re.test("https://mgbsdk.matrix.netease.com/netease-panel") &&
       re.test("https://mgbsdk.matrix.netease.com/sky-multi-channel-login/api/status") &&
       !re.test(base + "/sky-multi-channel-login.js") &&
+      !re.test(base + "/sky-multi-channel-login.js?v=1.6.5") &&
       !re.test(base + "/sky-multi-channel-login.stoverride") &&
       !re.test(base + "/sky-multi-channel-login.plugin") &&
       !re.test(base + "/sky-multi-channel-login.sgmodule") &&
       !re.test(base + "/README.md") && !re.test(base + "/index.html"));
     // 脚本内判定双保险：旧规则误送静态文件进来也直接放行
     const dl = await runScenario({ request: {
-      url: base + "/sky-multi-channel-login.js", method: "GET", headers: {} } });
-    check("同域脚本下载请求脚本内放行",
+      url: base + "/sky-multi-channel-login.js?v=1.6.5", method: "GET", headers: {} } });
+    check("同域带 ?v= 脚本下载请求脚本内放行",
       Object.keys(dl.result).length === 0);
+    check("带 ?v=1.6.5 脚本地址面板正则与 isPanelRequest 均不拦截",
+      !re.test(base + "/sky-multi-channel-login.js?v=1.6.5") &&
+      Object.keys(dl.result).length === 0 &&
+      SCRIPT.includes('var VERSION = "1.6.5"'));
     const panel = await runScenario({ request: {
       url: base + "/", method: "GET", headers: {} } });
     check("同域面板根路径仍本地应答",
@@ -1732,16 +1737,16 @@ function m233SeedStore(extra) {
     const ovMatches = [...ov2.matchAll(/- match: (.+)/g)].map(m => m[1].trim());
     const pluginRules = plugin.split("\n").filter(l => l.startsWith("http-"));
     const srRules = sgmod.split("\n").filter(l => l.startsWith("sky-"));
-    check("Loon 插件 12 条规则与覆写对应",
+    check("Loon 插件 12 条规则与覆写对应、script-path 全带 ?v=1.6.5",
       pluginRules.length === 12 &&
       ovMatches.every(pat => plugin.includes(pat.replace(/\//g, "\\/"))) &&
       plugin.includes('argument="platform=loon"') &&
-      (plugin.match(/https:\/\/axing817\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js/g) || []).length === 12 && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
-    check("小火箭模块 12 条规则与覆写对应",
+      (plugin.match(/script-path=https:\/\/axing817\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.6\.5/g) || []).length === 12 && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
+    check("小火箭模块 12 条规则与覆写对应、script-path 全带 ?v=1.6.5",
       srRules.length === 12 &&
       ovMatches.every(pat => sgmod.includes("pattern=" + pat + ",")) &&
       sgmod.includes("argument=platform=shadowrocket") &&
-      (sgmod.match(/https:\/\/axing817\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js/g) || []).length === 12 && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
+      (sgmod.match(/script-path=https:\/\/axing817\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.6\.5/g) || []).length === 12 && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
     const hosts6 = ["sky-multi-channel-login.com",
       "mgbsdk.matrix.netease.com", "axing817.github.io",
       "mgb-g37.unisdk.netease.com",
