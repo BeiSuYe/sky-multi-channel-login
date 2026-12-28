@@ -298,7 +298,7 @@ function m233SeedStore(extra) {
       html.indexOf('APP_SCHEME+"://') >= 0);
     check("二维码关闭按钮与原文折叠兜底", html.indexOf('id="qrClose"') >= 0 &&
       html.indexOf('id="qrfold"') >= 0 &&
-      html.indexOf("二维码生成失败，请用下方本机网页登录") >= 0 &&
+      html.indexOf("二维码生成失败，请用下方网页登录") >= 0 &&
       html.indexOf('$("qrtext").textContent=r.qrText') < 0);
     check("tile 点击有账号自动启用、无账号只查看",
       html.indexOf('var nextChannel=el.getAttribute("data-tile");') >= 0 &&
@@ -324,18 +324,29 @@ function m233SeedStore(extra) {
       html.indexOf("if(nextChannel!==viewChannel||nextEntry!==viewEntry||loginChannel!==nextChannel)clearLoginState();") >= 0 &&
       (html.match(/if\(channel!==loginChannel\|\|channel!==viewChannel\)return;/g) || []).length >= 2);
     check("各渠道登录方式入口随渠道切换",
-      html.indexOf('huawei:[["qr","二维码登录"],["web","本机网页登录"]]') >= 0 &&
-      html.indexOf('honor_sdk:[["qr","二维码登录"],["web","本机网页登录"]]') >= 0 &&
+      html.indexOf('huawei:[["qr","二维码登录"],["web","网页登录"]]') >= 0 &&
+      html.indexOf('honor_sdk:[["qr","二维码登录"],["web","网页登录"]]') >= 0 &&
       html.indexOf('bilibili_sdk:[["qr","二维码登录"]]') >= 0 &&
-      html.indexOf('nearme_vivo:[["web","打开官方登录页"]]') >= 0 &&
-      html.indexOf('"4399com":[["web","打开官方登录页"]]') >= 0 &&
-      html.indexOf('uc_platform:[["sms","短信登录"]]') >= 0 &&
-      html.indexOf('m233:[["sms","短信登录（滑块验证）"]]') >= 0 &&
+      html.indexOf('nearme_vivo:[["web","网页登录"]]') >= 0 &&
+      html.indexOf('"4399com":[["web","网页登录"]]') >= 0 &&
+      html.indexOf('uc_platform:[["sms","网页短信登录"]]') >= 0 &&
+      html.indexOf('m233:[["sms","网页短信登录（滑块验证）"]]') >= 0 &&
       html.indexOf('"myapp:wechat":[["qr","微信二维码登录"]]') >= 0 &&
-      html.indexOf('"myapp:qq":[["qr","QQ二维码登录"],["app","QQ一键授权"]]') >= 0 &&
+      html.indexOf('"myapp:qq":[["qr","QQ二维码登录"],["app","网页登录（一键授权）"]]') >= 0 &&
       html.indexOf("data-loginmethod") >= 0 &&
       html.indexOf("loginMethodsFor(viewChannel,viewEntry)") >= 0 &&
-      html.indexOf("el.onclick=function(){startLogin(viewChannel,viewEntry)}") >= 0);
+      html.indexOf('startLogin(viewChannel,viewEntry,el.getAttribute("data-loginmethod"))') >= 0);
+    check("二维码与网页双选项按所选方式展示、B站微信单扫码有说明",
+      html.indexOf('var wantQr=!loginMethod||loginMethod==="qr";') >= 0 &&
+      html.indexOf('var wantUrl=!loginMethod||loginMethod==="web"||loginMethod==="app";') >= 0 &&
+      html.indexOf("if(r.url&&(wantUrl||!qrOk))") >= 0 &&
+      html.indexOf("function startLogin(channel,entry,method){") >= 0 &&
+      html.indexOf("loginMethod=method||null") >= 0 &&
+      html.indexOf("B站游戏渠道凭证只能扫码换取，官方无可用的网页账号登录") >= 0 &&
+      html.indexOf("微信无账号密码网页登录，官方扫码页即二维码，只能扫码") >= 0 &&
+      html.indexOf("loginNoteFor(viewChannel,viewEntry)") >= 0 &&
+      html.indexOf('bilibili_sdk:[["qr","二维码登录"],["web"') < 0 &&
+      html.indexOf('"myapp:wechat":[["qr","微信二维码登录"],["web"') < 0);
     check("多账号瓷砖副标显示账号数与生效昵称",
       html.indexOf('accts.length+"个账号"') >= 0 &&
       html.indexOf('"生效中"+(act') >= 0);
@@ -1634,9 +1645,9 @@ function m233SeedStore(extra) {
       matches.length === 12 &&
       names.filter(n => n === "sky-multi-channel-login").length >= 12 &&
       !/^\s{6}script:/m.test(ov));
-    check("覆写版本 1.6.6、同域脚本地址带 ?v=1.6.6 防缓存、interval 3600 与面板 query 入口",
-      ov.includes("version: 1.6.6") &&
-      ov.includes("url: https://axing817.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.6.6") &&
+    check("覆写版本 1.6.7、同域脚本地址带 ?v=1.6.7 防缓存、interval 3600 与面板 query 入口",
+      ov.includes("version: 1.6.7") &&
+      ov.includes("url: https://axing817.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.6.7") &&
       !ov.includes("raw.githubusercontent") &&
       ov.includes("interval: 3600") && !ov.includes("interval: 21600") &&
       !ov.includes("muse.ai") && ov.includes("(?:[/?].*)?$") &&
@@ -1660,20 +1671,20 @@ function m233SeedStore(extra) {
       re.test("https://mgbsdk.matrix.netease.com/netease-panel") &&
       re.test("https://mgbsdk.matrix.netease.com/sky-multi-channel-login/api/status") &&
       !re.test(base + "/sky-multi-channel-login.js") &&
-      !re.test(base + "/sky-multi-channel-login.js?v=1.6.6") &&
+      !re.test(base + "/sky-multi-channel-login.js?v=1.6.7") &&
       !re.test(base + "/sky-multi-channel-login.stoverride") &&
       !re.test(base + "/sky-multi-channel-login.plugin") &&
       !re.test(base + "/sky-multi-channel-login.sgmodule") &&
       !re.test(base + "/README.md") && !re.test(base + "/index.html"));
     // 脚本内判定双保险：旧规则误送静态文件进来也直接放行
     const dl = await runScenario({ request: {
-      url: base + "/sky-multi-channel-login.js?v=1.6.6", method: "GET", headers: {} } });
+      url: base + "/sky-multi-channel-login.js?v=1.6.7", method: "GET", headers: {} } });
     check("同域带 ?v= 脚本下载请求脚本内放行",
       Object.keys(dl.result).length === 0);
-    check("带 ?v=1.6.6 脚本地址面板正则与 isPanelRequest 均不拦截",
-      !re.test(base + "/sky-multi-channel-login.js?v=1.6.6") &&
+    check("带 ?v=1.6.7 脚本地址面板正则与 isPanelRequest 均不拦截",
+      !re.test(base + "/sky-multi-channel-login.js?v=1.6.7") &&
       Object.keys(dl.result).length === 0 &&
-      SCRIPT.includes('var VERSION = "1.6.6"'));
+      SCRIPT.includes('var VERSION = "1.6.7"'));
     const panel = await runScenario({ request: {
       url: base + "/", method: "GET", headers: {} } });
     check("同域面板根路径仍本地应答",
@@ -1762,16 +1773,16 @@ function m233SeedStore(extra) {
     const ovMatches = [...ov2.matchAll(/- match: (.+)/g)].map(m => m[1].trim());
     const pluginRules = plugin.split("\n").filter(l => l.startsWith("http-"));
     const srRules = sgmod.split("\n").filter(l => l.startsWith("sky-"));
-    check("Loon 插件 12 条规则与覆写对应、script-path 全带 ?v=1.6.6",
+    check("Loon 插件 12 条规则与覆写对应、script-path 全带 ?v=1.6.7",
       pluginRules.length === 12 &&
       ovMatches.every(pat => plugin.includes(pat.replace(/\//g, "\\/"))) &&
       plugin.includes('argument="platform=loon"') &&
-      (plugin.match(/script-path=https:\/\/axing817\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.6\.6/g) || []).length === 12 && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
-    check("小火箭模块 12 条规则与覆写对应、script-path 全带 ?v=1.6.6",
+      (plugin.match(/script-path=https:\/\/axing817\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.6\.7/g) || []).length === 12 && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
+    check("小火箭模块 12 条规则与覆写对应、script-path 全带 ?v=1.6.7",
       srRules.length === 12 &&
       ovMatches.every(pat => sgmod.includes("pattern=" + pat + ",")) &&
       sgmod.includes("argument=platform=shadowrocket") &&
-      (sgmod.match(/script-path=https:\/\/axing817\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.6\.6/g) || []).length === 12 && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
+      (sgmod.match(/script-path=https:\/\/axing817\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.6\.7/g) || []).length === 12 && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
     const hosts6 = ["sky-multi-channel-login.com",
       "mgbsdk.matrix.netease.com", "axing817.github.io",
       "mgb-g37.unisdk.netease.com",
