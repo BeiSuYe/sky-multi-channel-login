@@ -11,7 +11,7 @@
  */
 "use strict";
 
-var VERSION = "1.6.6";
+var VERSION = "1.6.7";
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
@@ -1816,7 +1816,7 @@ var _huawei = {
             cookie: res.cookie || "",
             createdAt: ctx.now(),
           },
-          message: "用华为手机扫码，或点「本机网页登录」在新标签登录华为账号；" +
+          message: "用华为手机扫码，或点「网页登录」在新标签登录华为账号；" +
             "登录后切回本页前台等待确认，不要关闭本页",
         });
       });
@@ -2214,7 +2214,7 @@ var _honor = {
           cookie: res.cookie || "",
           createdAt: ctx.now()
         },
-        message: "用荣耀手机扫码，或点「本机网页登录」在新标签登录荣耀账号；登录后切回本页前台等待确认，不要关闭本页"
+        message: "用荣耀手机扫码，或点「网页登录」在新标签登录荣耀账号；登录后切回本页前台等待确认，不要关闭本页"
       });
     });
   },
@@ -2435,7 +2435,7 @@ var _vivo = {
       qrText: "",
       url: _VIVO.loginUrl,
       session: { createdAt: ctx.now() },
-      message: "点「打开官方登录页」在 Safari 登录 vivo 账号；成功后切回本页前台等待确认，不要关闭本页"
+      message: "点「网页登录」在 Safari 登录 vivo 账号；成功后切回本页前台等待确认，不要关闭本页"
     });
   },
 
@@ -4630,7 +4630,7 @@ var CHANNELS_B = {
               kind: "qr",
               qrText: qrcode,
               url: "wtloginmqq3://ptlogin/qlogin?qrcode=" + encodeURIComponent(qrcode),
-              urlLabel: "QQ 一键授权",
+              urlLabel: "网页登录（一键授权）",
               session: {
                 entry: "qq",
                 cookies: jar,
@@ -4640,7 +4640,7 @@ var CHANNELS_B = {
                 jsVer: jsVer,
                 createdAt: chB_now(ctx)
               },
-              message: "请用 QQ 扫码确认，或点「QQ 一键授权」在本机 QQ 完成授权；授权后切回本页前台等待"
+              message: "请用 QQ 扫码确认，或点「网页登录（一键授权）」在本机 QQ 完成授权；授权后切回本页前台等待"
             });
           });
         });
@@ -5780,7 +5780,7 @@ function renderPanelHtml() {
 'var PREFIX=location.pathname;',
 'while(PREFIX.length>1&&PREFIX.charAt(PREFIX.length-1)==="/")PREFIX=PREFIX.slice(0,-1);',
 'if(PREFIX==="/")PREFIX="";',
-'var state=null,pollTimer=null,loginChannel=null,loginEntry=null,loginSession=null,viewChannel=null,viewPicked=false;',
+'var state=null,pollTimer=null,loginChannel=null,loginEntry=null,loginSession=null,loginMethod=null,viewChannel=null,viewPicked=false;',
 'var APP_SCHEME="' + APP_SCHEME + '";',
 'function $(id){return document.getElementById(id)}',
 'function toast(t){var el=$("toast");el.textContent=t;el.style.display="block";',
@@ -5805,15 +5805,18 @@ function renderPanelHtml() {
 'function chanLabel(id,entry){for(var i=0;i<TILES.length;i++)',
 'if(TILES[i][0]===id&&(!entry||TILES[i][2]===entry))return TILES[i][1];',
 'var c=chan(id);return c?c.name:id}',
-'var LOGIN_METHODS={huawei:[["qr","二维码登录"],["web","本机网页登录"]],',
-'honor_sdk:[["qr","二维码登录"],["web","本机网页登录"]],',
-'bilibili_sdk:[["qr","二维码登录"]],nearme_vivo:[["web","打开官方登录页"]],',
-'"4399com":[["web","打开官方登录页"]],uc_platform:[["sms","短信登录"]],',
-'m233:[["sms","短信登录（滑块验证）"]],',
+'var LOGIN_METHODS={huawei:[["qr","二维码登录"],["web","网页登录"]],',
+'honor_sdk:[["qr","二维码登录"],["web","网页登录"]],',
+'bilibili_sdk:[["qr","二维码登录"]],nearme_vivo:[["web","网页登录"]],',
+'"4399com":[["web","网页登录"]],uc_platform:[["sms","网页短信登录"]],',
+'m233:[["sms","网页短信登录（滑块验证）"]],',
 '"myapp:wechat":[["qr","微信二维码登录"]],',
-'"myapp:qq":[["qr","QQ二维码登录"],["app","QQ一键授权"]]};',
+'"myapp:qq":[["qr","QQ二维码登录"],["app","网页登录（一键授权）"]]};',
+'var LOGIN_NOTES={bilibili_sdk:"B站游戏渠道凭证只能扫码换取，官方无可用的网页账号登录",',
+'"myapp:wechat":"微信无账号密码网页登录，官方扫码页即二维码，只能扫码"};',
+'function loginNoteFor(id,entry){return LOGIN_NOTES[id+(entry?":"+entry:"")]||LOGIN_NOTES[id]||""}',
 'function loginMethodsFor(id,entry){return LOGIN_METHODS[id+(entry?":"+entry:"")]||LOGIN_METHODS[id]||[]}',
-'function clearLoginState(){stopPoll();loginChannel=null;loginEntry=null;loginSession=null;',
+'function clearLoginState(){stopPoll();loginChannel=null;loginEntry=null;loginSession=null;loginMethod=null;',
 '$("qrbox").style.display="none";$("qrsvg").innerHTML="";$("qrtext").textContent="";',
 '$("qrraw").textContent="";$("qrfold").style.display="none";showLogin("");loginMsg("")}',
 'function render(){',
@@ -5879,6 +5882,8 @@ function renderPanelHtml() {
 'var methods=loginMethodsFor(viewChannel,viewEntry);',
 'if(methods.length)html+="<div class=\\"loginmethods\\"><span class=\\"meta\\">登录方式</span>"+',
 'methods.map(function(mm){return "<button class=\\"btn\\" data-loginmethod=\\""+mm[0]+"\\">"+esc(mm[1])+"</button>"}).join("")+"</div>";',
+'var lnote=loginNoteFor(viewChannel,viewEntry);',
+'if(lnote)html+="<div class=\\"meta\\">"+esc(lnote)+"</div>";',
 '$("channels").innerHTML=html;',
 '$("rememberBtn").className="toggle"+(state.settings.rememberQr?" on":"");',
 'var lines=["版本 "+state.version+" · 模式 "+state.activeMode];',
@@ -5948,12 +5953,12 @@ function renderPanelHtml() {
 'subOpenId:el.getAttribute("data-subselect")}).then(function(r){if(r.payload)state=r.payload;render();',
 'toast(r.ok?"小号已切换":(r.error||"切换失败"))})}});',
 'document.querySelectorAll("[data-loginmethod]").forEach(function(el){',
-'el.onclick=function(){startLogin(viewChannel,viewEntry)}})}',
+'el.onclick=function(){startLogin(viewChannel,viewEntry,el.getAttribute("data-loginmethod"))}})}',
 'function stopPoll(){if(pollTimer){clearTimeout(pollTimer);pollTimer=null}}',
 'function showLogin(html){$("loginarea").innerHTML=html}',
 'function loginMsg(t){$("loginmsg").textContent=t||""}',
-'function startLogin(channel,entry){',
-'stopPoll();loginChannel=channel;loginEntry=entry||null;loginSession=null;viewChannel=channel;viewPicked=true;',
+'function startLogin(channel,entry,method){',
+'stopPoll();loginChannel=channel;loginEntry=entry||null;loginSession=null;loginMethod=method||null;viewChannel=channel;viewPicked=true;',
 '$("qrbox").style.display="none";$("qrfold").style.display="none";showLogin("");',
 'loginMsg("正在发起登录…");',
 'var ch=chan(channel);',
@@ -6023,21 +6028,29 @@ function renderPanelHtml() {
 'doStart(channel,{step:"login",phone:loginSession.phone,smsCode:loginSession.smsCode,',
 'session:loginSession,accountId:a.accountId})}});',
 'loginMsg(r.message||"请选择账号");return}',
-'if(r.qrImage){$("qrbox").style.display="block";$("qrtext").textContent="";',
+'var wantQr=!loginMethod||loginMethod==="qr";',
+'var wantUrl=!loginMethod||loginMethod==="web"||loginMethod==="app";',
+'if(r.qrImage){',
+'if(wantQr){$("qrbox").style.display="block";$("qrtext").textContent="";',
 '$("qrfold").style.display="none";',
-'$("qrsvg").innerHTML="<img alt=\\"登录二维码\\" src=\\""+esc(r.qrImage)+"\\">";',
+'$("qrsvg").innerHTML="<img alt=\\"登录二维码\\" src=\\""+esc(r.qrImage)+"\\">"}',
+'else $("qrbox").style.display="none";',
 'loginMsg(r.message||"用对应 App 扫码确认。保持本页在前台等待，不要切到后台。")}',
-'else if(r.qrText){$("qrbox").style.display="block";$("qrtext").textContent="";',
+'else if(r.qrText){var qrOk=false;',
+'if(wantQr){$("qrbox").style.display="block";$("qrtext").textContent="";',
 '$("qrfold").style.display="none";$("qrraw").textContent="";',
-'try{$("qrsvg").innerHTML=qrSvg(r.qrText,220)}catch(e){$("qrsvg").innerHTML="";',
-'$("qrtext").textContent=r.url?"二维码生成失败，请用下方本机网页登录":"二维码生成失败，请重新添加账号";',
-'$("qrraw").textContent=r.qrText;$("qrfold").style.display="block"}',
-'if(r.url)showLogin("<div class=\\"form\\"><a href=\\""+esc(r.url)+"\\""+(r.url.indexOf("http")===0?" target=\\"_blank\\"":"")+">"+',
-'"<button class=\\"btn primary\\" style=\\"width:100%\\">"+esc(r.urlLabel||"本机网页登录")+"</button></a></div>");',
-'loginMsg($("qrraw").textContent?"二维码没生成出来，可展开原文复制，或用本机网页登录。保持本页在前台等待。":',
+'try{$("qrsvg").innerHTML=qrSvg(r.qrText,220);qrOk=true}catch(e){$("qrsvg").innerHTML="";',
+'$("qrtext").textContent=r.url?"二维码生成失败，请用下方网页登录":"二维码生成失败，请重新添加账号";',
+'$("qrraw").textContent=r.qrText;$("qrfold").style.display="block"}}',
+'else $("qrbox").style.display="none";',
+'if(r.url&&(wantUrl||!qrOk))showLogin("<div class=\\"form\\"><a href=\\""+esc(r.url)+"\\""+(r.url.indexOf("http")===0?" target=\\"_blank\\"":"")+">"+',
+'"<button class=\\"btn primary\\" style=\\"width:100%\\">"+esc(r.urlLabel||"网页登录")+"</button></a></div>");',
+'loginMsg(loginMethod==="web"||loginMethod==="app"?"点下方按钮完成登录，完成后切回本页前台等待确认，不要关闭本页":',
+'loginMethod==="qr"?"用对应 App 扫码确认。保持本页在前台等待，不要切到后台。":',
+'$("qrraw").textContent?"二维码没生成出来，可展开原文复制，或用网页登录。保持本页在前台等待。":',
 '(r.message||"用对应 App 扫码确认。保持本页在前台等待，不要切到后台。"))}',
 'else if(r.url){showLogin("<div class=\\"form\\"><a href=\\""+esc(r.url)+"\\" target=\\"_blank\\">"+',
-'"<button class=\\"btn primary\\" style=\\"width:100%\\">"+esc(r.urlLabel||"打开官方登录页")+"</button></a></div>");',
+'"<button class=\\"btn primary\\" style=\\"width:100%\\">"+esc(r.urlLabel||"网页登录")+"</button></a></div>");',
 'loginMsg(r.message||"在官方页面登录后切回本页等待确认，不要关闭本页。")}',
 'else loginMsg(r.message||"等待确认…");',
 'if(r.subAccounts&&r.subAccounts.length){',
