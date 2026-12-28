@@ -1,5 +1,5 @@
 #!name=Sky Multi-Channel Login
-#!desc=光·遇全渠道登入器（自研版 1.6.3）：iOS 官服 / 安卓官服 / 华为 / 荣耀 / vivo / B站 / 4399 / 九游 / 233乐园 / 应用宝。控制台入口 https://axing817.github.io/sky-multi-channel-login/（四平台统一，需代理开启；另有 https://sky-multi-channel-login.com 与退路入口 https://mgbsdk.matrix.netease.com/sky-multi-channel-login）。三平台只启用一个，账号凭证各平台独立存储不互通
+#!desc=光·遇全渠道登入器（自研版 1.6.4）：iOS 官服 / 安卓官服 / 华为 / 荣耀 / vivo / B站 / 4399 / 九游 / 233乐园 / 应用宝。控制台入口 https://axing817.github.io/sky-multi-channel-login/（四平台统一，需代理开启；另有 https://sky-multi-channel-login.com 与退路入口 https://mgbsdk.matrix.netease.com/sky-multi-channel-login）。三平台只启用一个，账号凭证各平台独立存储不互通
 #!openUrl=https://axing817.github.io/sky-multi-channel-login/
 
 [Script]

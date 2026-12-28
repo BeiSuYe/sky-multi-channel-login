@@ -11,7 +11,7 @@
  */
 "use strict";
 
-var VERSION = "1.6.3";
+var VERSION = "1.6.4";
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
@@ -5682,6 +5682,7 @@ function renderPanelHtml() {
 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
 'button.btn.icon{padding:5px 9px;font-size:15px;line-height:1}',
 '.acctrow{display:flex;gap:8px;margin-top:10px}',
+'.selhint{margin-top:10px;padding:9px 12px;border-radius:9px;background:var(--accent-bg);color:var(--accent);font-size:13px;font-weight:600}',
 'select.acctsel{flex:1;min-width:0;background:var(--accent-bg);',
 'border:1px solid var(--accent);color:var(--accent);border-radius:10px;',
 'padding:10px 12px;font-size:14px;appearance:none;-webkit-appearance:none}',
@@ -5824,7 +5825,9 @@ function renderPanelHtml() {
 'var active=state.activeMode===t[0]&&(!t[2]||curEntry===t[2]);',
 'var view=viewChannel===t[0]&&(!t[2]||viewEntry===t[2]);',
 'var expired=accts.some(function(a){return a.verifyStatus==="expired"});',
-'var sub=active?"生效中":expired?"已过期":accts.length?',
+'var act=accts.filter(function(a){return a.selected})[0];',
+'var sub=active?("生效中"+(act&&(act.nick||act.uid)?" · "+(act.nick||act.uid):"")):',
+'expired?"已过期":accts.length>1?(accts.length+"个账号"):accts.length?',
 '(accts[0].nick||accts[0].uid||"已登录"):("未登录"+(c.tested?"":" · 未实测"));',
 'return "<button class=\\"tile"+(active?" on":"")+(view?" view":"")+"\\" data-tile=\\""+t[0]+"\\""+',
 '(t[2]?" data-entry=\\""+t[2]+"\\"":"")+">"+esc(t[1])+',
@@ -5852,7 +5855,7 @@ function renderPanelHtml() {
 'vsel.subAccounts.map(function(x){return "<button class=\\"btn"+',
 '(x.subOpenId===vsel.subOpenId?" primary":"")+"\\" data-subselect=\\""+esc(x.subOpenId)+"\\">"+',
 'esc(x.nickName||x.subOpenId)+"</button>"}).join("")+"</div>"}}}',
-'else html="<div class=\\"row\\"><div class=\\"grow meta\\">未保存账号，点右上角添加</div></div>";',
+'else html="<div class=\\"selhint\\">当前选择 "+esc(chanLabel(viewChannel,viewEntry))+" 渠道，请添加账号</div>";',
 '$("channels").innerHTML=html;',
 '$("rememberBtn").className="toggle"+(state.settings.rememberQr?" on":"");',
 'var lines=["版本 "+state.version+" · 模式 "+state.activeMode];',
