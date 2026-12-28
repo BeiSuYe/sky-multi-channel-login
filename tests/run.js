@@ -300,10 +300,17 @@ function m233SeedStore(extra) {
       html.indexOf('id="qrfold"') >= 0 &&
       html.indexOf("二维码生成失败，请用下方本机网页登录") >= 0 &&
       html.indexOf('$("qrtext").textContent=r.qrText') < 0);
-    check("tile 点击只查看不切模式",
+    check("tile 点击有账号自动启用、无账号只查看",
       html.indexOf('viewChannel=el.getAttribute("data-tile");') >= 0 &&
-      html.indexOf('viewEntry=el.getAttribute("data-entry");render()') >= 0 &&
+      html.indexOf("var accts=c?tileAccounts(c,viewEntry):[];") >= 0 &&
+      html.indexOf("enableAccount(viewChannel,pick.id)") >= 0 &&
       html.indexOf('data-tile");setMode') < 0);
+    check("单账号下拉点击/聚焦触发启用且失败有提示",
+      html.indexOf("acctSel.onclick=enableFromSelect") >= 0 &&
+      html.indexOf("acctSel.onfocus=enableFromSelect") >= 0 &&
+      html.indexOf("acctSel.onchange=function(){enableAccount(viewChannel,acctSel.value)}") >= 0 &&
+      html.indexOf('toast(r.error||"启用失败")') >= 0 &&
+      html.indexOf('toast("启用失败，确认代理已开启后重试")') >= 0);
     check("页脚生效说明与诊断折叠",
       html.indexOf("需在游戏内重新登录或重开游戏才会生效") >= 0 &&
       html.indexOf('class="diagdetails"') >= 0 &&
@@ -1578,8 +1585,8 @@ function m233SeedStore(extra) {
       matches.length === 12 &&
       names.filter(n => n === "sky-multi-channel-login").length >= 12 &&
       !/^\s{6}script:/m.test(ov));
-    check("覆写版本 1.6.2、同域脚本地址、interval 21600 与面板 query 入口",
-      ov.includes("version: 1.6.2") &&
+    check("覆写版本 1.6.3、同域脚本地址、interval 21600 与面板 query 入口",
+      ov.includes("version: 1.6.3") &&
       ov.includes("url: https://axing817.github.io/sky-multi-channel-login/sky-multi-channel-login.js") &&
       !ov.includes("raw.githubusercontent") &&
       ov.includes("interval: 21600") &&
