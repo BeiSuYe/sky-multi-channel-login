@@ -11,7 +11,7 @@
  */
 "use strict";
 
-var VERSION = "1.6.4";
+var VERSION = "1.6.5";
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
