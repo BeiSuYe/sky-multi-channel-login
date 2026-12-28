@@ -324,16 +324,17 @@ function m233SeedStore(extra) {
       html.indexOf("viewPicked&&viewChan") >= 0 &&
       html.indexOf("viewPicked=false;clearLoginState();") >= 0);
     check("切渠道清登录会话二维码与官方页链接、异步结果防串渠道",
-      html.indexOf("function clearLoginState(){stopPoll();loginChannel=null;loginEntry=null;loginSession=null;") >= 0 &&
+      html.indexOf("function clearLoginState(){stopPoll();") >= 0 &&
+      html.indexOf('api("/api/login/cancel",{channel:loginChannel})') >= 0 &&
       html.indexOf('$("qrsvg").innerHTML="";$("qrtext").textContent="";') >= 0 &&
       html.indexOf('showLogin("");loginMsg("")') >= 0 &&
       html.indexOf("if(nextChannel!==viewChannel||nextEntry!==viewEntry||loginChannel!==nextChannel)clearLoginState();") >= 0 &&
-      (html.match(/if\(channel!==loginChannel\|\|channel!==viewChannel\)return;/g) || []).length >= 2);
+      (html.match(/channel!==loginChannel/g) || []).length >= 2);
     check("各渠道登录方式入口随渠道切换",
       html.indexOf('huawei:[["qr","二维码登录"],["web","网页登录"]]') >= 0 &&
       html.indexOf('honor_sdk:[["qr","二维码登录"],["web","网页登录"]]') >= 0 &&
       html.indexOf('bilibili_sdk:[["qr","二维码登录"]]') >= 0 &&
-      html.indexOf('nearme_vivo:[["web","网页登录"]]') >= 0 &&
+      html.indexOf('nearme_vivo:[["qr","二维码登录"],["web","网页登录"]]') >= 0 &&
       html.indexOf('"4399com":[["web","网页登录"]]') >= 0 &&
       html.indexOf('uc_platform:[["sms","网页短信登录"]]') >= 0 &&
       html.indexOf('m233:[["sms","网页短信登录（滑块验证）"]]') >= 0 &&
@@ -345,7 +346,7 @@ function m233SeedStore(extra) {
     check("二维码与网页双选项按所选方式展示、B站微信单扫码有说明",
       html.indexOf('var wantQr=!loginMethod||loginMethod==="qr";') >= 0 &&
       html.indexOf('var wantUrl=!loginMethod||loginMethod==="web"||loginMethod==="app";') >= 0 &&
-      html.indexOf("if(r.url&&(wantUrl||!qrOk))") >= 0 &&
+      html.indexOf("if(r.url&&(wantUrl||!qrOk||r.urlSamePage))") >= 0 &&
       html.indexOf("function startLogin(channel,entry,method){") >= 0 &&
       html.indexOf("loginMethod=method||null") >= 0 &&
       html.indexOf("B站游戏渠道凭证只能扫码换取，官方无可用的网页账号登录") >= 0 &&
@@ -370,7 +371,8 @@ function m233SeedStore(extra) {
     check("网页打开方式照原版：vivo/4399 同页、华为荣耀新标签、QQ scheme 同页",
       html.indexOf("else if(r.url){showLogin(") >= 0 &&
       html.indexOf("点下方按钮在官方页面登录，完成后自动回到本页") >= 0 &&
-      html.indexOf('(r.url.indexOf("http")===0?" target=\\"_blank\\"":"")') >= 0);
+      html.indexOf('((r.url.indexOf("http")===0&&!r.urlSamePage)?" target=\\"_blank\\"":"")') >= 0 &&
+      html.indexOf("urlSamePage") >= 0);
     check("添加账号按钮与登录入口文案",
       html.indexOf("+ 添加账号") >= 0 && html.indexOf("微信扫码") >= 0 &&
       html.indexOf("QQ扫码") >= 0 && html.indexOf("发验证码") >= 0);
@@ -844,16 +846,17 @@ function m233SeedStore(extra) {
     check("九游信封形态", seen.length >= 3 && seen.every(x =>
       x.envelope.k && x.envelope.i && x.envelope.d && x.envelope.v === 1 &&
       x.url.includes("?ver=0&df=adat&os=android")));
-    const choose = await panelApi("/api/login/start",
+    const logged = await panelApi("/api/login/start",
       { channel: "uc_platform", step: "login", phone: "13800000000", smsCode: "123456" },
       { http, store: sent.store });
-    check("九游多账号返回选择结构", choose.payload.ok &&
-      choose.payload.status === "choose_account" && choose.payload.accounts.length === 2);
-    const logged = await panelApi("/api/login/start", {
-      channel: "uc_platform", step: "login", phone: "13800000000",
-      smsCode: "123456", session: choose.payload.session, accountId: "uc-2"
-    }, { http, store: choose.store });
-    check("九游选号后登录保存", logged.payload.status === "done");
+    const ucSaved = JSON.parse(logged.store.sky_multi_channel_login)
+      .accounts.uc_platform[0];
+    check("九游 214 自动选号登录保存（主键 passportKey）",
+      logged.payload.status === "done" && ucSaved.uid === "13800000000" &&
+      ucSaved.id === "uc_platform:13800000000" &&
+      ucSaved.cred.accountId === "uc-1" &&
+      ucSaved.cred.serviceTicket === "ticket-1" &&
+      ucSaved.cred.subAccounts.length === 2);
   }
   // 233乐园
   {
@@ -1682,9 +1685,9 @@ function m233SeedStore(extra) {
       matches.length === 11 &&
       names.filter(n => n === "sky-multi-channel-login").length >= 11 &&
       !/^\s{6}script:/m.test(ov));
-    check("覆写版本 1.6.9、同域脚本地址带 ?v=1.6.9-20261228b 防缓存、interval 3600 与面板 query 入口",
-      ov.includes("version: 1.6.9") &&
-      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.6.9-20261228b") &&
+    check("覆写版本 1.7.0、同域脚本地址带 ?v=1.7.0 防缓存、interval 3600 与面板 query 入口",
+      ov.includes("version: 1.7.0") &&
+      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.7.0") &&
       !ov.includes("raw.githubusercontent") &&
       ov.includes("interval: 3600") && !ov.includes("interval: 21600") &&
       !ov.includes("muse.ai") && ov.includes("(?:/?(?:\\?.*)?|/api/.*)?$") &&
@@ -1715,20 +1718,20 @@ function m233SeedStore(extra) {
       !re.test("https://sky-multi-channel-login.com/") &&
       !re.test("https://sky-multi-channel-login.com/api/status") &&
       !re.test(base + "/sky-multi-channel-login.js") &&
-      !re.test(base + "/sky-multi-channel-login.js?v=1.6.9-20261228b") &&
+      !re.test(base + "/sky-multi-channel-login.js?v=1.7.0") &&
       !re.test(base + "/sky-multi-channel-login.stoverride") &&
       !re.test(base + "/sky-multi-channel-login.plugin") &&
       !re.test(base + "/sky-multi-channel-login.sgmodule") &&
       !re.test(base + "/README.md") && !re.test(base + "/index.html"));
     // 脚本内判定双保险：旧规则误送静态文件进来也直接放行
     const dl = await runScenario({ request: {
-      url: base + "/sky-multi-channel-login.js?v=1.6.9-20261228b", method: "GET", headers: {} } });
+      url: base + "/sky-multi-channel-login.js?v=1.7.0", method: "GET", headers: {} } });
     check("同域带 ?v= 脚本下载请求脚本内放行",
       Object.keys(dl.result).length === 0);
-    check("带 ?v=1.6.9-20261228b 脚本地址面板正则与 isPanelRequest 均不拦截",
-      !re.test(base + "/sky-multi-channel-login.js?v=1.6.9-20261228b") &&
+    check("带 ?v=1.7.0 脚本地址面板正则与 isPanelRequest 均不拦截",
+      !re.test(base + "/sky-multi-channel-login.js?v=1.7.0") &&
       Object.keys(dl.result).length === 0 &&
-      SCRIPT.includes('var VERSION = "1.6.9"') &&
+      SCRIPT.includes('var VERSION = "1.7.0"') &&
       !SCRIPT.includes("axing" + "817") && !SCRIPT.includes("AXING" + "817"));
     const panel = await runScenario({ request: {
       url: base + "/", method: "GET", headers: {} } });
@@ -1818,16 +1821,16 @@ function m233SeedStore(extra) {
     const ovMatches = [...ov2.matchAll(/- match: (.+)/g)].map(m => m[1].trim());
     const pluginRules = plugin.split("\n").filter(l => l.startsWith("http-"));
     const srRules = sgmod.split("\n").filter(l => l.startsWith("sky-"));
-    check("Loon 插件 11 条规则与覆写对应、script-path 全带 ?v=1.6.9-20261228b",
+    check("Loon 插件 11 条规则与覆写对应、script-path 全带 ?v=1.7.0",
       pluginRules.length === 11 &&
       ovMatches.every(pat => plugin.includes(pat.replace(/\//g, "\\/"))) &&
       plugin.includes('argument="platform=loon"') &&
-      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.6\.9-20261228b/g) || []).length === 11 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
-    check("小火箭模块 11 条规则与覆写对应、script-path 全带 ?v=1.6.9-20261228b",
+      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.7\.0/g) || []).length === 11 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
+    check("小火箭模块 11 条规则与覆写对应、script-path 全带 ?v=1.7.0",
       srRules.length === 11 &&
       ovMatches.every(pat => sgmod.includes("pattern=" + pat + ",")) &&
       sgmod.includes("argument=platform=shadowrocket") &&
-      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.6\.9-20261228b/g) || []).length === 11 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
+      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.7\.0/g) || []).length === 11 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
     const hosts6 = [
       "mgbsdk.matrix.netease.com", "beisuye.github.io",
       "mgb-g37.unisdk.netease.com",
@@ -1929,6 +1932,423 @@ function m233SeedStore(extra) {
     check("ProxyPin 配置文件已移除（只保留三平台）",
       !fs.existsSync(path.join(__dirname, "..",
         "sky-multi-channel-login.proxypin.json")));
+  }
+
+
+  console.log("== 1.7.0 同步原版 v2.1.3 ==");
+  const stateOf2 = (store) => JSON.parse(store.sky_multi_channel_login);
+  // vivo 扫码信封 + 两段状态机 + authorize 兜底
+  {
+    const seen = [];
+    let stateCalls = 0, confirmCalls = 0, unionCalls = 0;
+    const http = (url, method, req) => {
+      seen.push({ url, method, req });
+      if (url.includes("/pass/QRCode/login/generateQRCode")) return jsonRes(
+        { code: 0, data: { scanCodeNum: "scan-123" } },
+        { "Set-Cookie": "vck=1; Path=/" });
+      if (url.includes("/pass/QRCode/login/checkQRCodeState")) {
+        stateCalls++;
+        if (stateCalls === 1) return jsonRes({ code: 15015, msg: "waiting" });
+        return jsonRes({ code: 0, data: { nickName: "vivo昵称", openid: "vivo-open" } });
+      }
+      if (url.includes("/pass/QRCode/login/checkUserConfirm")) {
+        confirmCalls++;
+        if (confirmCalls === 1) return jsonRes({ code: 15021, msg: "confirm" });
+        return jsonRes({ code: 0, data: { openid: "vivo-open" } },
+          { "Set-Cookie": "authck=2; Path=/" });
+      }
+      if (url.includes("joint.vivo.com.cn/h5/union/get")) {
+        unionCalls++;
+        if (unionCalls === 1) return jsonRes({ code: 9, msg: "no" });
+        return jsonRes({ code: 0, data: { openId: "vivo-open", nickName: "vivo昵称",
+          subAccounts: [{ subOpenId: "vsub-1", nickName: "小号一" },
+            { subOpenId: "vsub-2", nickName: "小号二" }] } });
+      }
+      if (url.includes("/v3/web/login/authorize")) return { status: 302,
+        headers: { Location: "https://joint.vivo.com.cn/game-subaccount-login?openid=vivo-open",
+          "Set-Cookie": "authz=3; Path=/" }, body: "" };
+      if (url.includes("joint.vivo.com.cn/h5/union/use")) return jsonRes(
+        { code: 0, data: "vivo-open-token" });
+      return jsonRes({});
+    };
+    const started = await panelApi("/api/login/start",
+      { channel: "nearme_vivo", method: "qr" }, { http });
+    const env = formOf(seen[0].req);
+    check("vivo 扫码信封形态（encData hex/encKey RSA/encVer/头）",
+      /^[0-9a-f]+$/.test(env.encData) && env.encData.length % 32 === 0 &&
+      Buffer.from(env.encKey, "base64").length === 256 &&
+      env.encVer === "1_1_2" &&
+      seen[0].req.headers.Origin === "https://passport.vivo.com.cn" &&
+      seen[0].req.headers["X-Requested-With"] === "XMLHttpRequest");
+    check("vivo 二维码内容为 scanCodeNum 原串 + 网页副入口同页",
+      started.payload.qrText === "scan-123" &&
+      started.payload.url.includes("passport.vivo.com.cn") &&
+      started.payload.urlLabel === "网页登录" &&
+      started.payload.urlSamePage === true &&
+      started.payload.message.includes("vivo账号"));
+    let cur = await panelApi("/api/login/poll",
+      { channel: "nearme_vivo", session: started.payload.session },
+      { http, store: started.store });
+    check("vivo 15015 等待扫码", cur.payload.status === "waiting");
+    cur = await panelApi("/api/login/poll",
+      { channel: "nearme_vivo", session: cur.payload.session },
+      { http, store: cur.store });
+    check("vivo 扫码成功转确认段", cur.payload.status === "waiting" &&
+      cur.payload.message.includes("已扫码") &&
+      stateOf2(cur.store).pendingLogin.nearme_vivo.stage === "confirm");
+    cur = await panelApi("/api/login/poll",
+      { channel: "nearme_vivo", session: cur.payload.session },
+      { http, store: cur.store });
+    check("vivo 15021 等待手机确认", cur.payload.status === "waiting");
+    cur = await panelApi("/api/login/poll",
+      { channel: "nearme_vivo", session: cur.payload.session },
+      { http, store: cur.store });
+    const vivoSaved = stateOf2(cur.store).accounts.nearme_vivo[0];
+    check("vivo 确认成功 authorize 兜底后 union 保存小号",
+      cur.payload.status === "done" && vivoSaved.uid === "vivo-open" &&
+      vivoSaved.cred.subAccounts.length === 2 &&
+      vivoSaved.cred.openToken === "vivo-open-token" &&
+      vivoSaved.cred.cookie.includes("authz=3") &&
+      seen.some(x => x.url.includes("/v3/web/login/authorize")));
+    // 网页方式不申请二维码
+    const webSeen = [];
+    const web = await panelApi("/api/login/start",
+      { channel: "nearme_vivo", method: "web" },
+      { http: (url, method, req) => { webSeen.push(url); return jsonRes({}); } });
+    check("vivo 网页登录同页副入口且不申请二维码",
+      web.payload.urlSamePage === true && !web.payload.qrText &&
+      webSeen.length === 0);
+    // 过期 / 取消码
+    for (const [code, stage, label] of [[15016, "scan", "15016 过期"],
+        [15022, "confirm", "15022 取消"]]) {
+      const h2 = (url) => {
+        if (url.includes("generateQRCode")) return jsonRes(
+          { code: 0, data: { scanCodeNum: "scan-x" } });
+        if (url.includes("checkQRCodeState")) return jsonRes(
+          stage === "scan" ? { code } : { code: 0, data: {} });
+        if (url.includes("checkUserConfirm")) return jsonRes({ code });
+        return jsonRes({});
+      };
+      let r = await panelApi("/api/login/start",
+        { channel: "nearme_vivo", method: "qr" }, { http: h2 });
+      r = await panelApi("/api/login/poll",
+        { channel: "nearme_vivo", session: r.payload.session },
+        { http: h2, store: r.store });
+      if (stage === "confirm") r = await panelApi("/api/login/poll",
+        { channel: "nearme_vivo", session: r.payload.session },
+        { http: h2, store: r.store });
+      check("vivo " + label + " 返回 expired", r.payload.status === "expired");
+    }
+    // 二维码申请失败回落网页
+    const fail = await panelApi("/api/login/start",
+      { channel: "nearme_vivo", method: "qr" },
+      { http: () => jsonRes({ code: 500, msg: "busy" }) });
+    check("vivo 二维码申请失败回落网页登录",
+      fail.payload.ok && !fail.payload.qrText &&
+      fail.payload.url.includes("passport.vivo.com.cn") &&
+      fail.payload.message.includes("网页登录"));
+  }
+  // 九游：214 上次小号优先 + 分页、切号、两级续期、迁移合并
+  {
+    const seen = [];
+    const page1 = Array.from({ length: 10 }, (_, i) =>
+      ({ accountId: "uc-" + (i + 1), description: "号" + (i + 1) }));
+    const http = ucMock({
+      "system.getSecurityKey": () => ({ state: { code: 1 }, data: {} }),
+      "si.apply": () => ({ state: { code: 1 }, data: { si: "si-1" } }),
+      "unifiedAccount.loginBySmsCode": (plain) => {
+        if (!plain.data.accountId) return { state: { code: 214 },
+          data: { serviceTicket: "ticket-214", mobile: "13800000000",
+            accountList: page1, totalCount: 12 } };
+        return { state: { code: 1 }, data: { sid: "sid-9",
+          accountId: plain.data.accountId, refreshToken: "rt-9",
+          serviceTicket: "ticket-2", timeout: 3600, mobile: "13800000000" } };
+      },
+      "unifiedAccount.loginAccountSwitch": () => ({ state: { code: 1 },
+        data: { accountList: page1, totalCount: 12 } }),
+      "unifiedAccount.pageQueryGameAccount": (plain) => ({ state: { code: 1 },
+        data: { accountList: [{ accountId: "uc-11", description: "号11" },
+          { accountId: "uc-9x", accountRemark: "上次号" }], totalCount: 12 } })
+    }, seen);
+    const seed = ucSeedStore();
+    const seedObj = JSON.parse(seed.sky_multi_channel_login);
+    seedObj.accounts = { uc_platform: [{ id: "uc_platform:13800000000",
+      uid: "13800000000", nick: "旧",
+      cred: { passportKey: "13800000000", accountId: "uc-9x", sid: "old",
+        subAccounts: [{ subOpenId: "uc-9x", nickName: "上次号" }] },
+      updatedAt: 1 }] };
+    seedObj.selected = { uc_platform: "uc_platform:13800000000" };
+    seed.sky_multi_channel_login = JSON.stringify(seedObj);
+    const logged = await panelApi("/api/login/start",
+      { channel: "uc_platform", step: "login", phone: "13800000000", smsCode: "123456" },
+      { http, store: seed });
+    const saved = stateOf2(logged.store).accounts.uc_platform;
+    const loginCalls = seen.filter(x =>
+      x.plain.service === "unifiedAccount.loginBySmsCode");
+    check("九游 214 分页拉全量且上次小号优先",
+      logged.payload.status === "done" && saved.length === 1 &&
+      saved[0].cred.accountId === "uc-9x" &&
+      saved[0].cred.subAccounts.length === 12 &&
+      loginCalls[1].plain.data.accountId === "uc-9x" &&
+      seen.some(x => x.plain.service ===
+        "unifiedAccount.pageQueryGameAccount" && x.plain.data.page === 2));
+  }
+  {
+    const seen = [];
+    const http = ucMock({
+      "system.getSecurityKey": () => ({ state: { code: 1 }, data: {} }),
+      "si.apply": () => ({ state: { code: 1 }, data: { si: "si-1" } }),
+      "unifiedAccount.loginByServiceTicket": (plain) => ({ state: { code: 1 },
+        data: { sid: "sid-sub", accountId: plain.data.accountId,
+          refreshToken: "rt-sub", serviceTicket: "ticket-3", timeout: 3600 } })
+    }, seen);
+    const seed = ucSeedStore();
+    const o = JSON.parse(seed.sky_multi_channel_login);
+    o.activeMode = "uc_platform";
+    o.accounts = { uc_platform: [{ id: "uc_platform:13800000000",
+      uid: "13800000000", nick: "13800000000-号一",
+      cred: { passportKey: "13800000000", mobile: "13800000000",
+        accountId: "uc-1", sid: "sid-1", refreshToken: "rt-1",
+        serviceTicket: "ticket-1",
+        subAccounts: [{ subOpenId: "uc-1", nickName: "号一" },
+          { subOpenId: "uc-2", nickName: "号二" }] }, updatedAt: 1 }] };
+    o.selected = { uc_platform: "uc_platform:13800000000" };
+    seed.sky_multi_channel_login = JSON.stringify(o);
+    const switched = await panelApi("/api/uc_sub",
+      { sub: "uc-2" }, { http, store: seed });
+    const saved = stateOf2(switched.store).accounts.uc_platform[0];
+    check("九游 /api/uc_sub 切小号且主键不变",
+      switched.payload.ok && saved.uid === "13800000000" &&
+      saved.cred.accountId === "uc-2" && saved.cred.sid === "sid-sub" &&
+      saved.cred.serviceTicket === "ticket-3" &&
+      saved.nick.includes("号二") &&
+      seen.some(x => x.plain.service ===
+        "unifiedAccount.loginByServiceTicket" &&
+        x.plain.data.silent === false));
+    const noTicket = JSON.parse(JSON.stringify(o));
+    delete noTicket.accounts.uc_platform[0].cred.serviceTicket;
+    const seed2 = ucSeedStore();
+    const o2 = JSON.parse(seed2.sky_multi_channel_login);
+    Object.assign(o2, noTicket);
+    seed2.sky_multi_channel_login = JSON.stringify(o2);
+    const denied = await panelApi("/api/uc_sub",
+      { subOpenId: "uc-2" }, { http, store: seed2 });
+    check("九游缺 serviceTicket 切号提示重新登录",
+      !denied.payload.ok && denied.payload.error.includes("serviceTicket"));
+  }
+  {
+    // 两级续期：refreshLogin 失败 -> loginByServiceTicket；验证同步小号
+    const seen = [];
+    const http = ucMock({
+      "system.getSecurityKey": () => ({ state: { code: 1 }, data: {} }),
+      "si.apply": () => ({ state: { code: 1 }, data: { si: "si-1" } }),
+      "ucid.user.refreshLogin": () => ({ state: { code: 0, msg: "rt dead" }, data: {} }),
+      "unifiedAccount.loginByServiceTicket": () => ({ state: { code: 1 },
+        data: { sid: "sid-renewed", accountId: "uc-1", refreshToken: "rt-2",
+          serviceTicket: "ticket-9", timeout: 3600 } }),
+      "unifiedAccount.loginAccountSwitch": () => ({ state: { code: 1 },
+        data: { accountList: [{ accountId: "uc-1", description: "号一" },
+          { accountId: "uc-2", description: "号二" },
+          { accountId: "uc-3", description: "号三" }], totalCount: 3 } })
+    }, seen);
+    const seed = ucSeedStore();
+    const o = JSON.parse(seed.sky_multi_channel_login);
+    o.activeMode = "uc_platform";
+    o.accounts = { uc_platform: [{ id: "uc_platform:13800000000",
+      uid: "13800000000", nick: "九游",
+      cred: { passportKey: "13800000000", accountId: "uc-1", sid: "sid-old",
+        refreshToken: "rt-1", serviceTicket: "ticket-1",
+        sidExpiresAt: Date.now() + 3600000,
+        subAccounts: [{ subOpenId: "uc-1", nickName: "号一" }] },
+      updatedAt: 1 }] };
+    o.selected = { uc_platform: "uc_platform:13800000000" };
+    seed.sky_multi_channel_login = JSON.stringify(o);
+    const verified = await panelApi("/api/account/verify",
+      { channel: "uc_platform" }, { http, store: seed });
+    const saved = stateOf2(verified.store).accounts.uc_platform[0];
+    check("九游两级续期 + 刷新验证同步小号列表",
+      verified.payload.ok && verified.payload.message.includes("已同步 3 个小号") &&
+      saved.cred.sid === "sid-renewed" && saved.cred.subAccounts.length === 3 &&
+      seen.filter(x => x.plain.service === "ucid.user.refreshLogin").length === 1 &&
+      seen.filter(x => x.plain.service ===
+        "unifiedAccount.loginByServiceTicket").length === 1);
+  }
+  {
+    // 旧条目迁移合并：同手机号两条 + 无手机号孤儿并入
+    const store = seedState({ activeMode: "uc_platform",
+      accounts: { uc_platform: [
+        { id: "uc_platform:uc-1", uid: "uc-1", nick: "旧一",
+          cred: { accountId: "uc-1", phone: "13800000000", sid: "s1",
+            subAccounts: [{ subOpenId: "uc-1", nickName: "号一" },
+              { subOpenId: "uc-2", nickName: "号二" }] }, updatedAt: 1 },
+        { id: "uc_platform:uc-2", uid: "uc-2", nick: "旧二",
+          cred: { accountId: "uc-2", phone: "13800000000", sid: "s2",
+            serviceTicket: "ticket-old",
+            subAccounts: [{ subOpenId: "uc-2", nickName: "号二" }] },
+          updatedAt: 2 },
+        { id: "uc_platform:uc-orphan", uid: "uc-orphan", nick: "孤儿",
+          cred: { accountId: "uc-2" }, updatedAt: 3 }
+      ] },
+      selected: { uc_platform: "uc_platform:uc-1" } });
+    const st = await panelApi("/api/status", {}, { store });
+    const ucCh = st.payload.channels.find(c => c.id === "uc_platform");
+    check("九游旧条目合并补齐 passportKey 不留孤儿",
+      ucCh.accounts.length === 1 &&
+      ucCh.accounts[0].uid === "13800000000" &&
+      ucCh.accounts[0].id === "uc_platform:13800000000" &&
+      ucCh.accounts[0].selected === true &&
+      ucCh.accounts[0].subAccounts.length === 2 &&
+      ucCh.accounts[0].subOpenId === "uc-1");
+  }
+  // 荣耀 need_grant 全链
+  {
+    let silentCalls = 0;
+    const silentForms = [];
+    const http = (url, method, req) => {
+      if (url.includes("/DimensionalCode/getqrInfo")) return jsonRes({
+        qrToken: "honor-qr-token",
+        content: "https://example.invalid/honor?qRCode=honor-qr&qrSiteID=1" });
+      if (url.includes("/DimensionalCode/async")) return jsonRes({
+        resultCode: "0", userID: "honor-user", userAccount: "h@example.invalid",
+        accountType: "0", siteID: "1", code: "honor-code", riskToken: "risk-1" });
+      if (url.includes("/loginByQrCode")) return { status: 200, headers: {},
+        body: "<Resp><serviceToken>honor-service-token-1234567890</serviceToken>" +
+          "<userID>honor-user</userID><nickName>荣耀测试</nickName></Resp>" };
+      if (url.includes("/oauth2/v3/silent_token")) {
+        silentCalls++;
+        silentForms.push(formOf(req));
+        if (silentCalls === 1) return jsonRes({ error: "1301" });
+        if (silentCalls === 2) return jsonRes({ error: "9999" });
+        return jsonRes({ code: "honor-oauth-code" });
+      }
+      if (url.includes("/aggregate/login")) return jsonRes({
+        errorCode: 0, loginData: { errorCode: 0, data: {
+          unionToken: { openId: "honor-open", token: "honor-union-token" },
+          displayName: "荣耀聚合昵称" } } });
+      return jsonRes({});
+    };
+    const started = await panelApi("/api/login/start",
+      { channel: "honor_sdk" }, { http });
+    let cur = await panelApi("/api/login/poll",
+      { channel: "honor_sdk", session: started.payload.session },
+      { http, store: started.store });
+    check("荣耀 1301 返回 need_grant 且暂存不回传面板",
+      cur.payload.status === "need_grant" &&
+      !JSON.stringify(cur.payload).includes("honor-service-token") &&
+      !!stateOf2(cur.store).pendingLogin.honor_sdk.grantCred &&
+      silentForms[0].isPermissionGranted === undefined);
+    cur = await panelApi("/api/login/poll",
+      { channel: "honor_sdk", session: cur.payload.session, confirm: 1 },
+      { http, store: cur.store });
+    check("荣耀确认授权失败保留 need_grant 可重试",
+      cur.payload.status === "need_grant" &&
+      silentForms[1].isPermissionGranted === "1" &&
+      !!stateOf2(cur.store).pendingLogin.honor_sdk.grantCred);
+    cur = await panelApi("/api/login/poll",
+      { channel: "honor_sdk", session: cur.payload.session, confirm: 1 },
+      { http, store: cur.store });
+    check("荣耀确认授权重试成功保存账号",
+      cur.payload.status === "done" &&
+      stateOf2(cur.store).accounts.honor_sdk[0].cred.unionToken.openId ===
+        "honor-open");
+    // 关弹窗清暂存 + 过期
+    const started2 = await panelApi("/api/login/start",
+      { channel: "honor_sdk" }, { http: (url, method, req) => {
+        if (url.includes("/oauth2/v3/silent_token")) return jsonRes({ error: "1301" });
+        return http(url, method, req);
+      } });
+    let cur2 = await panelApi("/api/login/poll",
+      { channel: "honor_sdk", session: started2.payload.session },
+      { http: (url, method, req) => {
+        if (url.includes("/oauth2/v3/silent_token")) return jsonRes({ error: "1301" });
+        return http(url, method, req);
+      }, store: started2.store });
+    const cancelled = await panelApi("/api/login/cancel",
+      { channel: "honor_sdk" }, { store: cur2.store });
+    check("关弹窗清荣耀授权暂存",
+      cancelled.payload.ok &&
+      !stateOf2(cancelled.store).pendingLogin.honor_sdk);
+    const expiredStore = seedState({ pendingLogin: { honor_sdk: {
+      stage: "grant", grantCred: { serviceToken: "x".repeat(30), siteId: "1",
+        userId: "u", nick: "n", unionToken: null },
+      grantUid: "u", grantNick: "n", grantAt: Date.now() - 301000 } } });
+    const expired = await panelApi("/api/login/poll",
+      { channel: "honor_sdk", session: { pending: true }, confirm: 1 },
+      { store: expiredStore });
+    check("荣耀授权暂存超 5 分钟过期", expired.payload.status === "expired");
+    // 续期不自动授权
+    const forms = [];
+    const prepStore = seedState({ activeMode: "honor_sdk",
+      accounts: { honor_sdk: [{ id: "honor_sdk:u1", uid: "u1", nick: "荣耀",
+        cred: { serviceToken: "honor-service-token-1234567890", siteId: "1",
+          userId: "u1", unionToken: null }, updatedAt: 1 }] },
+      selected: { honor_sdk: "honor_sdk:u1" } });
+    const verified = await panelApi("/api/account/verify",
+      { channel: "honor_sdk" }, { store: prepStore, http: (url, method, req) => {
+        if (url.includes("/oauth2/v3/silent_token")) {
+          forms.push(formOf(req));
+          return jsonRes({ error: "1301" });
+        }
+        return jsonRes({});
+      } });
+    check("荣耀续期不自动授权（无 isPermissionGranted）",
+      !verified.payload.ok && forms.length === 1 &&
+      forms[0].isPermissionGranted === undefined);
+  }
+  // 面板：轮询恢复 / 检查更新 / 文案 / 下拉 / 授权按钮 + 生成页解析
+  {
+    const { result } = await runScenario({ request: {
+      url: "https://beisuye.github.io/sky-multi-channel-login/",
+      method: "GET", headers: {} } });
+    const html = result.response.body;
+    let panelJsOk = false;
+    try {
+      new vm.Script(html.match(/<script>([\s\S]*)<\/script>/)[1]);
+      panelJsOk = true;
+    } catch (e) {}
+    check("1.7.0 生成页 JS 可解析", panelJsOk);
+    check("切回标签页恢复轮询（事件/节流/超时/序号/取消）",
+      html.includes('document.addEventListener("visibilitychange"') &&
+      html.includes('window.addEventListener("pageshow",resumeQrPoll)') &&
+      html.includes('window.addEventListener("focus",resumeQrPoll)') &&
+      html.includes("now-lastResumeAt<300") &&
+      html.includes("AbortController") && html.includes("},10000)") &&
+      html.includes("seq!==pollSeq") &&
+      html.includes("pollAbort.abort()") &&
+      html.includes("schedulePoll(1800)"));
+    check("手动检查更新只查自研 version.json 三种结果",
+      html.includes('id="checkUpdateBtn"') && html.includes("检查更新") &&
+      html.includes("https://beisuye.github.io/sky-multi-channel-login/version.json?_=") &&
+      html.includes('cache:"no-store"') && html.includes("},8000)") &&
+      html.includes("已是最新版本") && html.includes("发现新版本") &&
+      html.includes("检查失败") &&
+      !SCRIPT.includes("dl.naptila") &&
+      !SCRIPT.includes("raw.githubusercontent.com/Naptila"));
+    check("九游小号下拉 + 荣耀确认授权按钮 + 文案弱化品牌",
+      html.includes('id=\\"subSel\\"') && html.includes("/api/uc_sub") &&
+      html.includes("小号：") && html.includes("grantBtn") &&
+      html.includes("确认授权") && html.includes("confirm:1") &&
+      SCRIPT.includes("任意手机扫码") &&
+      !SCRIPT.includes("用华为手机扫码") &&
+      !SCRIPT.includes("用荣耀手机扫码"));
+    const vinfo = JSON.parse(fs.readFileSync(
+      path.join(__dirname, "..", "version.json"), "utf8"));
+    const readme = fs.readFileSync(
+      path.join(__dirname, "..", "README.md"), "utf8");
+    const spec = fs.readFileSync(
+      path.join(__dirname, "..", "SPEC.md"), "utf8");
+    check("version.json 与脚本/规则/README/SPEC 一致性",
+      vinfo.version === "1.7.0" && !!vinfo.summary &&
+      Array.isArray(vinfo.changelog) && vinfo.changelog.length >= 5 &&
+      SCRIPT.includes('var VERSION = "1.7.0"') &&
+      readme.includes("当前版本 **1.7.0**") &&
+      readme.includes("同步原版 Naptila/netease-android v2.1.3") &&
+      spec.includes("同步原版 v2.1.3（1.7.0）"));
+    const vreq = await runScenario({ request: {
+      url: "https://beisuye.github.io/sky-multi-channel-login/version.json",
+      method: "GET", headers: {} } });
+    check("version.json 静态文件不被面板拦截",
+      Object.keys(vreq.result).length === 0);
   }
 
   console.log("\n通过 " + passed + " / " + (passed + failed));
