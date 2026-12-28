@@ -121,7 +121,7 @@ const baseBody = { gameid: "ma75", platform: "ios", login_channel: "netease",
   sdk_version: "1.0", username: "tester" };
 
 function panelRequest(path, body) {
-  return { url: "https://axing817.github.io/sky-multi-channel-login" + path,
+  return { url: "https://beisuye.github.io/sky-multi-channel-login" + path,
     method: "POST", headers: {}, body: JSON.stringify(body || {}) };
 }
 async function panelApi(path, body, opts) {
@@ -227,7 +227,7 @@ function m233SeedStore(extra) {
   console.log("== 面板首页 ==");
   {
     const { result } = await runScenario({ request: {
-      url: "https://axing817.github.io/sky-multi-channel-login/", method: "GET", headers: {} } });
+      url: "https://beisuye.github.io/sky-multi-channel-login/", method: "GET", headers: {} } });
     const html = result.response && result.response.body || "";
     check("返回 200 HTML", result.response && result.response.status === 200 &&
       html.indexOf("<title>Sky Multi-Channel Login</title>") >= 0);
@@ -247,7 +247,7 @@ function m233SeedStore(extra) {
       html.indexOf('class="gamepill"') >= 0 &&
       html.indexOf("明日之后") < 0 && html.indexOf("第五人格") < 0);
     check("右上角 GitHub 指向公开仓库且无 Bilibili 链接",
-      html.indexOf('href="https://github.com/AXING817/sky-multi-channel-login"') >= 0 &&
+      html.indexOf('href="https://github.com/BeiSuYe/sky-multi-channel-login"') >= 0 &&
       html.indexOf("sky-multi-channel-login-private") < 0 &&
       html.indexOf("查看更新") >= 0 &&
       html.indexOf("bilibili.com") < 0 &&
@@ -385,7 +385,7 @@ function m233SeedStore(extra) {
   console.log("== 状态接口 ==");
   {
     const { result } = await runScenario({ request: {
-      url: "https://axing817.github.io/sky-multi-channel-login/api/status",
+      url: "https://beisuye.github.io/sky-multi-channel-login/api/status",
       method: "GET", headers: {} } });
     const payload = JSON.parse(result.response.body);
     check("状态 ok 且含 10 个模式", payload.ok && payload.channels.length === 10);
@@ -399,7 +399,7 @@ function m233SeedStore(extra) {
   console.log("== 模式切换 ==");
   {
     const { result, store } = await runScenario({ request: {
-      url: "https://axing817.github.io/sky-multi-channel-login/api/mode", method: "POST",
+      url: "https://beisuye.github.io/sky-multi-channel-login/api/mode", method: "POST",
       headers: {}, body: JSON.stringify({ mode: "huawei" }) } });
     const payload = JSON.parse(result.response.body);
     check("切换到华为", payload.activeMode === "huawei");
@@ -1480,7 +1480,7 @@ function m233SeedStore(extra) {
   {
     // PWA / 主屏幕
     const { result } = await runScenario({ request: {
-      url: "https://axing817.github.io/sky-multi-channel-login/?x=1", method: "GET", headers: {} } });
+      url: "https://beisuye.github.io/sky-multi-channel-login/?x=1", method: "GET", headers: {} } });
     const html = result.response.body;
     check("PWA 主屏幕 meta 与图标", html.includes("apple-mobile-web-app-capable") &&
       html.includes('apple-mobile-web-app-title" content="Sky Multi-Channel Login"') &&
@@ -1601,7 +1601,7 @@ function m233SeedStore(extra) {
     const after = JSON.parse(cb.store.sky_multi_channel_login);
     check("4399 回调成功页自动回控制台（response 阶段形态）",
       cb.result.status === 200 && !cb.result.response &&
-      cb.result.body.includes("axing817.github.io/sky-multi-channel-login/") &&
+      cb.result.body.includes("beisuye.github.io/sky-multi-channel-login/") &&
       cb.result.body.includes("refresh") &&
       Number(cb.result.headers["Content-Length"]) ===
         Buffer.byteLength(cb.result.body));
@@ -1652,20 +1652,21 @@ function m233SeedStore(extra) {
       matches.length === 11 &&
       names.filter(n => n === "sky-multi-channel-login").length >= 11 &&
       !/^\s{6}script:/m.test(ov));
-    check("覆写版本 1.6.8、同域脚本地址带 ?v=1.6.8 防缓存、interval 3600 与面板 query 入口",
-      ov.includes("version: 1.6.8") &&
-      ov.includes("url: https://axing817.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.6.8") &&
+    check("覆写版本 1.6.9、同域脚本地址带 ?v=1.6.9 防缓存、interval 3600 与面板 query 入口",
+      ov.includes("version: 1.6.9") &&
+      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.6.9") &&
       !ov.includes("raw.githubusercontent") &&
       ov.includes("interval: 3600") && !ov.includes("interval: 21600") &&
       !ov.includes("muse.ai") && ov.includes("(?:/?(?:\\?.*)?|/api/.*)?$") &&
       !ov.includes("sky-multi-channel-login.com") && !ov.includes("netease-panel") &&
+      !ov.includes("axing" + "817") &&
       ov.includes("require-body: false"));
     const mitm = ov.split("mitm:")[1].split("force-http-engine:")[0];
     check("MITM 6 域名不含 OPPO/快手与已删 .com 入口",
       (mitm.match(/- /g) || []).length === 6 &&
       mitm.includes("mgbsdk.matrix.netease.com") &&
       !mitm.includes("sky-multi-channel-login.com") &&
-      mitm.includes("axing817.github.io") &&
+      mitm.includes("beisuye.github.io") &&
       !mitm.includes("heytap") && !mitm.includes("kuaishou"));
   }
   {
@@ -1674,7 +1675,7 @@ function m233SeedStore(extra) {
       "sky-multi-channel-login.stoverride"), "utf8");
     const pat = [...ov.matchAll(/- match: (.+)/g)].map(m => m[1].trim())[0];
     const re = new RegExp(pat);
-    const base = "https://axing817.github.io/sky-multi-channel-login";
+    const base = "https://beisuye.github.io/sky-multi-channel-login";
     check("面板正则匹配面板与 api、不匹配同域静态文件",
       re.test(base) && re.test(base + "/") && re.test(base + "/?x=1") &&
       re.test(base + "/api/status") &&
@@ -1684,20 +1685,21 @@ function m233SeedStore(extra) {
       !re.test("https://sky-multi-channel-login.com/") &&
       !re.test("https://sky-multi-channel-login.com/api/status") &&
       !re.test(base + "/sky-multi-channel-login.js") &&
-      !re.test(base + "/sky-multi-channel-login.js?v=1.6.8") &&
+      !re.test(base + "/sky-multi-channel-login.js?v=1.6.9") &&
       !re.test(base + "/sky-multi-channel-login.stoverride") &&
       !re.test(base + "/sky-multi-channel-login.plugin") &&
       !re.test(base + "/sky-multi-channel-login.sgmodule") &&
       !re.test(base + "/README.md") && !re.test(base + "/index.html"));
     // 脚本内判定双保险：旧规则误送静态文件进来也直接放行
     const dl = await runScenario({ request: {
-      url: base + "/sky-multi-channel-login.js?v=1.6.8", method: "GET", headers: {} } });
+      url: base + "/sky-multi-channel-login.js?v=1.6.9", method: "GET", headers: {} } });
     check("同域带 ?v= 脚本下载请求脚本内放行",
       Object.keys(dl.result).length === 0);
-    check("带 ?v=1.6.8 脚本地址面板正则与 isPanelRequest 均不拦截",
-      !re.test(base + "/sky-multi-channel-login.js?v=1.6.8") &&
+    check("带 ?v=1.6.9 脚本地址面板正则与 isPanelRequest 均不拦截",
+      !re.test(base + "/sky-multi-channel-login.js?v=1.6.9") &&
       Object.keys(dl.result).length === 0 &&
-      SCRIPT.includes('var VERSION = "1.6.8"'));
+      SCRIPT.includes('var VERSION = "1.6.9"') &&
+      !SCRIPT.includes("axing" + "817") && !SCRIPT.includes("AXING" + "817"));
     const panel = await runScenario({ request: {
       url: base + "/", method: "GET", headers: {} } });
     check("同域面板根路径仍本地应答",
@@ -1722,7 +1724,7 @@ function m233SeedStore(extra) {
     for (const platform of ["loon", "shadowrocket"]) {
       const label = platform === "loon" ? "Loon" : "小火箭";
       const panel = await runScenario({ platform,
-        request: { url: "https://axing817.github.io/sky-multi-channel-login/",
+        request: { url: "https://beisuye.github.io/sky-multi-channel-login/",
           method: "GET", headers: {} } });
       const html = panel.result.response && panel.result.response.body;
       check(label + " 面板本地应答形态与 Content-Length",
@@ -1786,18 +1788,18 @@ function m233SeedStore(extra) {
     const ovMatches = [...ov2.matchAll(/- match: (.+)/g)].map(m => m[1].trim());
     const pluginRules = plugin.split("\n").filter(l => l.startsWith("http-"));
     const srRules = sgmod.split("\n").filter(l => l.startsWith("sky-"));
-    check("Loon 插件 11 条规则与覆写对应、script-path 全带 ?v=1.6.8",
+    check("Loon 插件 11 条规则与覆写对应、script-path 全带 ?v=1.6.9",
       pluginRules.length === 11 &&
       ovMatches.every(pat => plugin.includes(pat.replace(/\//g, "\\/"))) &&
       plugin.includes('argument="platform=loon"') &&
-      (plugin.match(/script-path=https:\/\/axing817\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.6\.8/g) || []).length === 11 && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
-    check("小火箭模块 11 条规则与覆写对应、script-path 全带 ?v=1.6.8",
+      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.6\.9/g) || []).length === 11 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
+    check("小火箭模块 11 条规则与覆写对应、script-path 全带 ?v=1.6.9",
       srRules.length === 11 &&
       ovMatches.every(pat => sgmod.includes("pattern=" + pat + ",")) &&
       sgmod.includes("argument=platform=shadowrocket") &&
-      (sgmod.match(/script-path=https:\/\/axing817\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.6\.8/g) || []).length === 11 && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
+      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.6\.9/g) || []).length === 11 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
     const hosts6 = [
-      "mgbsdk.matrix.netease.com", "axing817.github.io",
+      "mgbsdk.matrix.netease.com", "beisuye.github.io",
       "mgb-g37.unisdk.netease.com",
       "service.mkey.163.com", "m.4399api.com", "joint.vivo.com.cn"];
     check("两平台 MITM 6 域名一致不扩大且无已删 .com 入口",
@@ -1841,7 +1843,7 @@ function m233SeedStore(extra) {
       typeof pp.onResponse === "function");
     const ppCtx = { session: {} };
     // 面板 GET：请求放行上游，响应阶段替换为本地 HTML
-    const panelReq = { method: "GET", host: "axing817.github.io",
+    const panelReq = { method: "GET", host: "beisuye.github.io",
       path: "/sky-multi-channel-login", queries: {}, headers: {}, body: "" };
     await pp.onRequest(ppCtx, panelReq);
     const panelResp = { statusCode: 404, headers: {}, body: "not found" };
@@ -1852,7 +1854,7 @@ function m233SeedStore(extra) {
       Number(panelResp.headers["Content-Length"]) ===
         Buffer.byteLength(panelResp.body));
     // 面板 API POST：请求体中和，响应阶段返回状态 JSON 且平台标识正确
-    const statusReq = { method: "POST", host: "axing817.github.io",
+    const statusReq = { method: "POST", host: "beisuye.github.io",
       path: "/sky-multi-channel-login/api/status", queries: {},
       headers: { "Content-Type": "application/json" }, body: "{}" };
     await pp.onRequest(ppCtx, statusReq);
@@ -1861,7 +1863,7 @@ function m233SeedStore(extra) {
     const statusPayload = JSON.parse(statusResp.body);
     check("ProxyPin 状态接口平台标识",
       statusPayload.ok && statusPayload.platform === "proxypin");
-    const settingsReq = { method: "POST", host: "axing817.github.io",
+    const settingsReq = { method: "POST", host: "beisuye.github.io",
       path: "/sky-multi-channel-login/api/settings", queries: {},
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ rememberQr: false }) };
