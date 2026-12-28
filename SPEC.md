@@ -1,0 +1,672 @@
+# Sky Multi-Channel Login 机制拆解与架构规格
+
+> 光遇全渠道登入器（自研净室重写版）规格书
+> 版本：v0.1（2026-12-28）
+> 形态：Stash 覆写（.stoverride）+ 单个 JS 脚本，控制台入口 https://sky-multi-channel-login.com
+
+## 0. 文档定位与净室原则
+
+- 本项目只做一款游戏《光·遇》（网易 gameid `ma75`）的全渠道登录，不做其他游戏。
+- 实现方式为**净室重写**：只学习既有方案（Naptila/netease-android，GPL-3.0）所揭示的机制与接口协议事实（域名、路径、字段名、参数值、流程顺序），代码、文案、界面结构全部自行编写，不复制其代码片段与配置对象。
+- 本文档记录的是协议事实与自研架构设计，是后续开发的规格依据。凡未在真机上验证过的细节，一律标注「待真机验证」，不得当作已确认事实对外宣称。
+- 渠道标识参数（app_id、包名、game_key 等）是各渠道 SDK 的公开协议参数，属于事实信息，记录在第 6 节各渠道小节中。
+
+## 1. 机制总览：为什么这件事能成立
+
+iOS 版《光·遇》客户端内置网易 UniSDK 登录组件。登录时客户端向网易服务器发一个统一的鉴权请求（uni_sauth），请求体里声明了「我是谁」：平台（platform）、登录渠道（login_channel）、应用渠道（app_channel）、渠道账号 uid（sdkuid）、渠道会话凭证（sessionid）等。服务器按这些字段去对应渠道校验凭证，校验通过就下发游戏登录态。
+
+关键点：**服务器信任请求体里声明的渠道身份，只要 sessionid 是该渠道真实有效的凭证**。iOS 客户端本身只会生成 iOS 官服的声明，但只要在流量经过本机代理时把声明改写成「安卓平台 + 某渠道 + 该渠道真实 uid/session」，服务器就会按渠道服放行。游戏数据、角色、充值归属全部落在渠道账号上，与用安卓渠道包登录一致。
+
+因此整套方案拆成三件事：
+
+1. **拿到渠道凭证**：在控制台里完成各渠道的官方登录流程（扫码、网页授权、短信验证码等），把长期凭证（refresh_token、serviceToken、Cookie 等）保存在本机。
+2. **登录时现换会话**：游戏发起 uni_sauth 前，脚本用长期凭证向渠道官方接口换取当前有效的 uid + session。
+3. **改写鉴权请求与响应**：把 uni_sauth 请求体改写为渠道声明并重算签名；响应回来后再把登录态里的渠道属性回填一致，避免客户端二次校验发现不一致。
+
+不越狱、不改 IPA、不重签名；代价是游玩期间必须保持 Stash 开启（二次鉴权、重连登录都要经过改写），且渠道服模式下无法用 App Store 内购充值（见 9.4）。
+
+## 2. 总体架构
+
+自研版采用「一个核心 + 多个渠道适配器」的结构，单文件脚本内分层组织：
+
+```
+┌─────────────────────────────────────────────────────┐
+│ 入口分发层（按 URL 路由）                             │
+│  控制台面板 / 面板 API / uni_sauth / MPay 扫码桥 /   │
+│  渠道回调捕获（4399、vivo 等网页回调）                │
+├─────────────────────────────────────────────────────┤
+│ 核心层                                               │
+│  状态存储 · uni_sauth 改写引擎 · MPay 扫码桥 ·       │
+│  面板渲染 · 自检诊断 · 通用工具（签名/编码/HTTP）     │
+├─────────────────────────────────────────────────────┤
+│ 渠道适配器层（每渠道一个模块，统一接口）               │
+│  官服 · 华为 · 荣耀 · vivo · B站 · 4399 ·           │
+│  九游UC · 233乐园 · 应用宝(微信/QQ)                  │
+└─────────────────────────────────────────────────────┘
+```
+
+### 2.1 渠道适配器统一接口
+
+每个渠道模块对外只暴露三个能力，核心层不感知渠道细节：
+
+| 能力 | 输入 | 输出 |
+| --- | --- | --- |
+| 发起登录 | 无（或手机号等表单参数） | 二维码内容 / 跳转 URL / 短信已发送状态 |
+| 轮询/完成登录 | 登录会话标识 | 长期凭证 + 账号摘要（uid、昵称） |
+| 准备游戏会话 | 已保存的长期凭证 | `{ channel, uid, session, sdkVersion, extraReq, extraSeed, diag }` |
+
+其中 `extraReq` 是要并入 uni_sauth 请求体的渠道特有字段，`extraSeed` 是响应回填时要写入登录态的字段，`diag` 是诊断标记（缓存命中 / 续期成功 / 续期失败原因），供自检页展示。任一能力失败时返回结构化错误（阶段、状态码、渠道错误码），不抛裸异常、不静默吞掉。
+
+### 2.2 控制台面板
+
+- 面板是脚本拦截自定义域名后**本地生成**的 HTML 页面，不是真实网站；所有数据经面板 API（同域名下 `/api/...`）与脚本通信，脚本再读写本地状态或直连渠道官方接口。
+- 面板功能：当前模式显示与切换、各渠道账号列表（添加/选择/移除/检测续期）、扫码与网页登录入口、短信登录表单、自检诊断页、版本与更新提示。
+- 面板 API 只返回账号摘要（昵称、uid、渠道、过期时间、诊断状态），**永不返回 token 原文**。
+- 视觉沿用既定风格：纯黑底、深灰卡、白字灰字、绿色强调、原版紧凑排版；二维码区域保留白底以便扫码。
+- 面板前端 JS 由脚本模板生成，注意模板字面量转义：生成代码中的正则反斜杠会被吞，改版后必须提取页面 `<script>` 做解析校验，不能只对脚本本体跑语法检查。
+
+### 2.3 本地凭证存储
+
+- 状态保存在 Stash 脚本持久化存储（`$persistentStore`）中，单个 JSON 对象，建议键名与现版区分（如 `sky_multi_channel_login`），避免与旧覆写互相污染；如需迁移旧账号，另做一次性导入，不共用键名。是否迁移待用户确认（待真机验证：两覆写同开会重复拦截，迁移需在只开新版时读旧键，Stash 存储是否跨覆写共享待验证）。
+- 状态结构（自研设计）：
+  - `activeMode`：当前生效模式（ios / official / 各渠道 id）
+  - `accounts[channelId]`：账号数组，每项含 `id`（由渠道+uid 派生）、`uid`、`nick`、`cred`（渠道长期凭证）、`updatedAt`
+  - `selected[channelId]`：该渠道当前选中账号 id
+  - `devices[channelId]`：渠道设备指纹（随机生成的 deviceId 等，生成后持久化复用，避免每次登录都是新设备触发风控）
+  - `diag`：最近一次各渠道准备会话的诊断结果与时间
+  - `settings`：记住扫码账号等开关
+- 临时槽位：uni_sauth 请求改写与响应回填是两次独立脚本调用，中间状态（改写计划）存临时键，带时间戳，TTL 30 秒，响应侧消费后立即清除；超时或不匹配直接透传，不做任何改写。
+- 凭证为明文 JSON（代理脚本无安全飞地可用，这是此类工具的固有形态），安全边界见第 9 节。
+
+## 3. Stash 覆写构成
+
+### 3.1 脚本规则
+
+覆写通过 `http.script` 声明规则，全部指向同一脚本（`script-providers` 托管），按 URL 区分用途。自研版规则规划：
+
+| # | 匹配目标 | 类型 | 用途 |
+| --- | --- | --- | --- |
+| 1 | 控制台域名（根路径与 `/api/...`） | request | 返回面板 HTML / 处理面板 API |
+| 2 | 网易 uni_sauth（`mgbsdk.matrix.netease.com`、`mgb-*.unisdk.netease.com` 下 `/<gameid>/sdk/uni_sauth`） | request | 改写鉴权请求 |
+| 3 | 同上 | response | 回填登录态渠道属性 |
+| 4 | 网易 MPay 登录方式/配置接口（`service.mkey.163.com/mpay/games/<id>/login_methods`、`config`） | response | 注入「渠道服秒登」入口、放开第三方渠道扫码 |
+| 5 | MPay 二维码创建/查询（`service.mkey.163.com/mpay/api/qrcode/create_login`、`query`） | request+response | 扫码桥：伪造已确认状态 |
+| 6 | MPay 扫码换 token 与用户接口（`service.mkey.163.com/mpay/api/users/...`） | request+response | 扫码桥：下发桥接账号、捕获真实 sauth |
+| 7 | 4399 OAuth 回调页（`m.4399api.com/openapi/oauth-callback.html`） | response | 捕获 4399 登录结果 |
+| 8 | vivo 小号登录回调（`joint.vivo.com.cn/game-subaccount-login`） | response | 捕获 vivo Cookie 与小号列表 |
+
+说明：
+
+- 每条规则 `require-body: true`（面板 API 与 uni_sauth 都需要请求体）、`timeout: 20`（秒）、`max-size: 16777216`。
+- 现版覆写另含 OPPO（heytap 四域名）与快手（open.kuaishou.com）规则，但光遇没有这两个渠道的配置，自研版**不纳入**，MITM 范围随之缩小。
+- 规则正则里不要出现 `#`（部分代理软件解析问题），路径匹配用负向前瞻区分面板 API 子路径时注意 Stash 的正则引擎兼容性（待真机验证）。
+
+### 3.2 MITM 与 force-http-engine 域名
+
+两份列表保持一致，只列必需域名，不做全局解密：
+
+- `sky-multi-channel-login.com`（控制台自定义域名；仅 Stash 开启时是控制台，关闭后是普通网页，不得在其中填账号）
+- `mgbsdk.matrix.netease.com`、`mgb-g37.unisdk.netease.com`（网易 UniSDK 鉴权；`mgb-*` 子域按游戏分配，光遇实际命中的子域待真机验证，现版列的是 g37）
+- `service.mkey.163.com`（网易 MPay 扫码登录）
+- `m.4399api.com`（4399 回调捕获）
+- `joint.vivo.com.cn`（vivo 回调捕获）
+
+渠道官方接口（华为、B站、九游、233、腾讯等）**不在** MITM 列表内：由脚本用 `$httpClient` 直连，不拦截、不解密用户与这些服务的正常流量。
+
+退路入口保留：`https://mgbsdk.matrix.netease.com/sky-multi-channel-login` 与旧路径 `/netease-panel`，自定义域名异常时可用。注意 `.local` 后缀域名在 iOS 上被当本地网络域名处理、请求不走代理拦截，已实测白屏，不要再用。
+
+### 3.3 脚本托管与更新
+
+- 脚本经 `script-providers` 以 URL 声明、按 interval 更新并缓存到本地；私有仓库 raw 链接需鉴权、Stash 拉不到，脚本需托管在「可公开访问但不可见源码列表」的位置，或手动导入。当前用临时托管链接（会过期），长期方案待定（见 8.3）。
+- 覆写交付时同时给可复制 URL 与文件附件；`stash://` 一键安装链接在 Muse 应用内唤不起 Stash，已实测，不要只给一键链接。
+
+## 4. 核心机制一：uni_sauth 鉴权改写
+
+### 4.1 请求形态
+
+- 地址：`https://mgbsdk.matrix.netease.com/ma75/sdk/uni_sauth`（或 `mgb-<...>.unisdk.netease.com` 同路径），POST，JSON 请求体。
+- 请求头含签名三件套：`X-Client-Sign`（HMAC-SHA256 十六进制）、`X-Gas-Timestamp`、`X-Gas-Nonce`。
+- 签名算法（协议事实）：`HMAC-SHA256(sign_key, method + path + query + body + "\n" + timestamp + "\n" + nonce)`，其中 path 为 `/ma75/sdk/uni_sauth`，sign_key 为光遇的 UniSDK 签名密钥（见 6.1）。改写请求体后必须用同一算法重算 `X-Client-Sign`，时间戳与 nonce 沿用原值。
+- 请求体关键字段：`gameid`、`platform`（ios/ad）、`login_channel`、`app_channel`、`source_app_channel`、`source_platform`、`sdkuid`、`sessionid`、`sdk_version`、`username`、`udid`、`deviceid` 等。
+
+### 4.2 改写流程（request 阶段）
+
+1. 校验：POST、JSON 体、`gameid` 与路径一致、原签名能用 sign_key 复算通过。任一不符直接透传（宁可登官服，不可改坏请求）。
+2. 读当前模式：
+   - `ios`（iOS 官服）：透传。仅当检测到上次渠道登录残留的 login_channel 时，把声明修正回 `netease`/`app_store` 并重算签名。
+   - `official`（安卓官服）：`platform: ios → ad`，`app_channel`/`source_app_channel` 改为 `netease`，重算签名；uid/session 沿用客户端自己的网易账号凭证。
+   - 渠道模式：调用对应适配器的「准备游戏会话」，拿到 uid/session/附加字段后改写：`platform: "ad"`、`login_channel`/`app_channel`/`source_*` 为渠道 id、`sdkuid` 为渠道 uid、`sessionid` 为渠道 session、`sdk_version` 为渠道 SDK 版本，并并入 `extraReq`；重算签名。
+3. 适配器准备失败（凭证失效、接口异常）时**透传原请求**并记录诊断，游戏会按 iOS 官服登录或报错，用户回控制台看自检页定位，不静默卡死。
+4. 改写成功后把计划（模式、uid、seed 字段、时间戳）写入临时槽位，供 response 阶段回填。
+
+### 4.3 响应回填（response 阶段）
+
+- uni_sauth 成功响应含 `unisdk_login_json`（Base64 编码的 JSON 登录态），内含 `sdkuid`、`username`、`props`（渠道属性集，可能是对象或 JSON 字符串）。
+- 消费临时槽位，校验未超时、uid 与计划一致后，把 `props` 中的渠道属性回填为改写后的声明（`SAUTH_JSON` 种子、`PLATFORM`、`LOGIN_CHANNEL`、`APP_CHANNEL`、`PAY_CHANNEL` 等，视模式而定），重新 Base64 编码写回响应体。
+- 目的：客户端后续二次鉴权、支付渠道判断、账号展示都读这份登录态，不回填会出现「登进去了但渠道显示不对/二次鉴权失败」。
+- 各模式具体回填字段集待真机验证（以华为真机跑通为准，逐字段对照）。
+
+### 4.4 字段编码注意
+
+- 部分渠道 session 含 `/`、`@` 等字符，写入请求体与种子串时的转义规则因渠道而异（现版以 escapeSlash 等标记区分）。自研版在适配器输出中声明编码方式，核心层统一处理；每个渠道的正确编码待真机验证。
+- 种子串（SAUTH_STR）是按固定字段顺序拼的 `k=v&...` 串，字段顺序与跳过字段集属于协议细节，待真机验证后固化进规格。
+
+## 5. 核心机制二：MPay 扫码桥（渠道服秒登）
+
+游戏登录页的「扫码登录」走网易 MPay（`service.mkey.163.com`）二维码流程。渠道模式下没有网易官服账号可扫，扫码桥的作用是让游戏以为扫码成功、拿到一个桥接身份，随后 uni_sauth 阶段再把真实渠道凭证换上：
+
+1. 改写 MPay 登录方式/配置响应：在登录方式列表注入「渠道服秒登（扫码）」入口，放开第三方渠道扫码与平台选择开关。
+2. 游戏创建二维码时记录待桥接状态；查询二维码状态时直接伪造「已确认」（status=2、valid=1），下发桥接 code。
+3. 游戏用 code 换 token 时，下发一个本地构造的桥接账号（固定桥接 uid/token，login_channel 声明为 netease），同时捕获游戏随后发出的真实 sauth 种子。
+4. 游戏拿桥接身份发 uni_sauth，核心层识别桥接标记，替换为当前渠道的真实 uid/session（即第 4 节流程）。
+5. 官服模式下扫码桥自动禁用，恢复正常扫码；「记住扫码账号」开关对应 MPay 的 web_token_persist 配置。
+
+桥接账号的具体字段、MPay 各接口的响应结构细节待真机验证（随华为链路一起验证，因为现版真机成功路径正是点「渠道服秒登」进入）。
+
+## 6. 各渠道机制
+
+通用约定：渠道 id 沿用 UniSDK 的 login_channel 取值；「准备会话」输出的 uid/session 最终填入 uni_sauth 的 `sdkuid`/`sessionid`。所有渠道登录均直连渠道官方接口，不经第三方服务器。
+
+### 6.1 官服（iOS / 安卓）
+
+- 光遇 UniSDK 标识：gameid `ma75`，sign_key `lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu`，MPay app_scheme `com.netease.mpay.2jfepsztqu7vc0fg`。光遇客户端禁用平台选择（disable_select_platform），平台切换完全靠改写。
+- iOS 官服：不改写，客户端原生登录（网易账号/Apple/手机号等），充值走 App Store。
+- 安卓官服：只改平台声明（见 4.2），账号仍是用户自己的网易账号，登录方式走 MPay 扫码或账号密码；与 iOS 官服是同一账号体系但角色数据按平台区分（待真机验证光遇官服双平台数据互通情况）。
+- 无需保存任何凭证；失效与风控与正常官服登录一致。
+
+### 6.2 华为（huawei）
+
+渠道标识：app_id `100685413`，cp_id `900086000000106632`，包名 `com.netease.sky.huawei`，渠道 SDK 版本 `6.1.0.301`。
+
+登录流程（扫码/本机网页二选一，终点相同）：
+
+1. 向华为账号服务申请二维码会话（`id1.cloud.huawei.com`），面板展示二维码；本机网页登录是把同一授权页在 Safari 打开，用户用华为账号登录确认。
+2. 面板轮询确认状态（前台每约 1.8 秒一次；Safari 后台标签会暂停轮询，用户需切回控制台前台等待，这是已实测行为，面板需给出明确提示）。
+3. 确认后向华为 AS 服务（`setting1.hicloud.com`）换取 **serviceToken**（长期凭证）与 userId、昵称，保存到本地。
+4. 设备指纹：首次生成随机 device_uuid/deviceId 并持久化，请求伪装华为安卓设备（机型/Android 版本字段）；指纹变更可能触发华为风控，不要频繁重置。
+
+准备会话：
+
+1. 用 serviceToken 向 `oauth-login.platform.hicloud.com` 静默换 accessToken（约 1 小时有效，脚本按 expire_in 记录并提前 60 秒刷新）。
+2. 用 accessToken 向华为游戏服务 `jgw-drcn.jos.dbankcloud.cn` 的 gbClientApi 请求 gameAuthSign（method `client.hms.gs.getGameAuthSign`，带 appId/cpId/包名/deviceId 等），得到 playerId、gameAuthSign、ts。
+3. 输出 uid=playerId，session 为 gameAuthSign 相关串（具体拼接格式待真机验证），附加字段含 realname 等。
+4. gameAuthSign 请求返回特定错误码（rtnCode=2）时强制刷新 accessToken 重试一次。
+
+凭证与失效：serviceToken 有效期由华为服务器决定，脚本不记录；改密码、其他设备退出、触发风控、长期不用都可能失效。失效时先在控制台点检测（强制刷新）自愈，不行重新网页登录。**华为链路已在现版真机跑通**，自研版以复现此链路为渠道验收基准。
+
+### 6.3 荣耀（honor_sdk）
+
+渠道标识：app_id `104450825`，cp_id `109999802650`，包名 `com.netease.sky.honor`，渠道 SDK 版本 `2.0.17.301`；荣耀账号应用 `com.hihonor.id`。
+
+登录流程：与华为同源（荣耀账号体系分家后的平行实现）：
+
+1. 按区域站点（site）向荣耀账号服务申请二维码（国内站域名 `hnid-drcn.cloud.hihonor.com`、`hnid-drcn.platform.hihonorcloud.com`、`login.platform.hihonorcloud.com`；另有海外三站，光遇国服只用国内站，待真机验证）。
+2. 扫码/本机网页确认后换 serviceToken 保存。
+3. 准备会话两条续期路径：优先用已保存的 unionToken（openId+token）走 configLogin 续期；不行则用 serviceToken 换 OAuth code，再走聚合登录（aggregate login）换新 unionToken。游戏中心接口域名 `gamecenter-api-drcn.hispace.hihonorcloud.com`。
+4. 输出 uid=unionToken.openId，session=unionToken.token。
+
+失效与风控与华为类似；无荣耀测试账号时按 7.3 标注未实测。
+
+### 6.4 vivo（nearme_vivo）
+
+渠道标识：包名 `com.netease.sky.vivo`，渠道 SDK 版本 `4.7.2.0`。注意渠道 id 虽带 nearme 前缀，光遇只有 vivo 渠道，没有 OPPO 渠道。
+
+登录流程（网页授权 + Cookie 捕获）：
+
+1. 面板引导用户在 Safari 打开 vivo 账号登录页（`passport.vivo.com.cn`，client_id 与 redirect_uri 指向 `joint.vivo.com.cn/game-subaccount-login`）。
+2. 登录成功跳转回调页时，脚本 response 规则捕获该页响应与 Set-Cookie，保存 Cookie。
+3. 用 Cookie 向 `joint.vivo.com.cn/h5/union/get` 拉小号列表，用户在面板选择小号（subOpenId）。
+4. 准备会话：用 Cookie 调 `joint.vivo.com.cn/h5/union/use` 启用所选小号，换 openToken；输出 uid=subOpenId，session=openToken。每次准备都刷新 Cookie 并回存。
+
+失效：Cookie 过期或 vivo 账号在别处退出后需重新网页登录；小号列表为空/多小号选择交互待真机验证。
+
+### 6.5 B站（bilibili_sdk）
+
+渠道标识：bili_game_id `833`，app_key `h9Ejat5tFh81cq8`，渠道 SDK 版本 `5.9.6`。
+
+登录流程（扫码）：
+
+1. 向 `wpg-api.biligame.com/api/pcg/qrcode/login/generate` 申请二维码（参数带 game_id 等，请求需按 B站游戏 SDK 规则签名：参数排序拼接后加 app_key 做 MD5，签名细节待真机验证）。
+2. 面板展示二维码，用户用 B站 App 扫码确认；轮询 `.../qrcode/login/status/poll` 拿到 uid、access_key、昵称保存。
+3. 准备会话：调 `.../api/pcg/auto.login`（access_key + game_id + is_gov_ver=1，带签名）自动续期，响应可能下发新 access_key，须回存；输出 uid，session=access_key。
+
+失效：access_key 被顶号/改密码后 auto.login 失败，需重新扫码。注意不要把 B站主站账号密码登录做进面板，扫码足够且不接触密码。
+
+### 6.6 4399（4399com）
+
+渠道标识：game_key `114816`，包名 `com.netease.sky.m4399`，渠道 SDK 版本 `3.16.0`，游戏版本字段 `0.14.0`/140（随渠道包更新，待真机验证是否需跟随）。
+
+登录流程（Safari OAuth）：
+
+1. 面板打开 4399 OAuth 授权页（`m.4399api.com/openapiv2/oauth.html`），用户在网页登录 4399 账号。
+2. 授权回调到 `m.4399api.com/openapi/oauth-callback.html` 时，脚本 response 规则捕获结果，提取 uid、state、access_token、refresh_token 保存。
+3. 设备参数：生成并持久化 udid 等设备字段，请求带安卓 UA。
+4. 准备会话：优先用 refresh_token 调 `oauth-getinfobyrefresh.html` 续期；失败再用 state 调 oauth 接口带 refresh=1 续期；输出 uid，session=state。
+
+失效：refresh_token 与 state 双失效时重新 OAuth。4399 账号体系有小号/子账号概念，光遇渠道是否涉及待真机验证。
+
+### 6.7 九游 UC（uc_platform）
+
+渠道标识：uc_game_id `918836`，渠道 SDK 版本 `9.7.12.0`，版本字段 `0.16.5`/412659；UC appId `17`，客户端 SDK 版本 `9.8.1.4`。
+
+登录流程（控制台短信验证码，协议最重的一个渠道）：
+
+1. 接口形态：POST 到 `sdk.9game.cn/ng/client/<service>`（短信相关服务在 `sdk-account.9game.cn`），**走 HTTP 明文通道但请求体加密**：随机 AES-128 密钥加密业务 JSON（CBC），AES 密钥用服务端 RSA 公钥（PKCS1 v1.5）加密后随请求发送；响应同理解密。脚本需自带 AES/RSA 实现（Stash 脚本环境无现成加密库，待验证可用 API）。
+2. 初始化：先调初始化服务拿到服务端配置与设备标识（device 数据本地生成并持久化）。
+3. 发短信：`unifiedAccount.sendSmsCode`（手机号+国家码）；登录：`unifiedAccount.loginBySmsCode`（手机号+验证码），可能返回多账号列表需用户选择（accountId）。
+4. 保存 sid、refreshToken、accountId、sid 过期时间。
+5. 准备会话：sid 临近过期（提前 300 秒）或强制检测时，调 `ucid.user.refreshLogin`（sid+refreshToken）续期；输出 uid=accountId，session=sid。
+
+失效与风控：短信频控、异地登录验证、多账号选择是主要坑；HTTP 通道意味着链路上可见密文与元数据，面板需提示。加密参数（RSA 公钥、初始化流程）待真机验证，且公钥可能轮换，维护时重点盯。
+
+### 6.8 233乐园（m233）
+
+渠道标识：app_key `168061442297`，cp_id `168061`，login_channel `233leyuan`，app_channel `allysdk.233leyuan`，包名 `com.netease.sky.meta`，渠道 SDK 版本 `3.2.22`，MPG SDK 版本 `30222`。
+
+登录流程（控制台短信 + 滑块验证码 + 双 Token）：
+
+1. 滑块验证码：`api.233lyly.com/verification/captcha/create` 出图（blockPuzzle 类型，bizCode `ly_login_1wd65k6j`），用户在面板拖动滑块，`.../captcha/verify` 校验得 verificationToken。
+2. 发短信：`api.233lyly.com/auth/v1/sms/phone/login/with/length`（带 verificationToken）；登录：`.../auth/v1/phone/login`（手机号+短信码），得到 App 双 Token（accessToken/refreshToken 及过期时间）。
+3. 账号聚合层：`combine.233lyly.com` 的 account check/sso check 把 App 账号换成游戏侧 uuid/sessionId/combineToken；SSO 授权走 `sso.233lyly.com/sso/sdk/empower/v2/check` 与 `.../auth/token`。
+4. 保存 uuid、sessionId、combineToken、双 Token、昵称、实名标记。
+5. 准备会话：优先用 combineToken/sessionId 刷新账号；失败则用 refreshToken 调 `auth/v1/double/token/renew` 续双 Token 后再换游戏会话；输出 uid/session 的确切字段组合待真机验证。
+
+失效与风控：滑块与短信双重频控；设备标识（onlyId 派生的加解密键）需持久化。233 是全渠道里最复杂的一个，排期留足真机调试轮次。
+
+### 6.9 应用宝（myapp，微信 / QQ 双入口）
+
+渠道标识：微信 wx_app_id `wx365db603f56bf4da`，offer_id `1109425751`，渠道 SDK 版本 `2.2.2`。微信与 QQ 共用渠道 id `myapp`，靠 extra_data 里的 login_type 区分（微信 8、QQ 2）。
+
+微信流程（扫码）：
+
+1. 经腾讯 YSDK（`ysdk.qq.com/auth/wx_scan_code_login`）申请扫码参数，再到微信开放平台 `open.weixin.qq.com/connect/sdk/qrconnect` 取二维码 uuid，面板展示。
+2. 长轮询 `long.open.weixin.qq.com/connect/l/qrconnect` 等确认，拿到 code 后经 `ysdk.qq.com/auth/wx_verify_code` 换 openid、access_token（atk）、refresh_token（rtk）、pf/pfkey；昵称经 `api.weixin.qq.com/sns/userinfo`。
+3. 准备会话：atk 约 2 小时有效，过期用 `api.weixin.qq.com/sns/oauth2/refresh_token` 续期；输出 uid=openid，session=atk，extra_data 含 login_type=8、session_type=wc_actoken、openid、openkey、pf、pfkey、zoneid=1。
+
+QQ 流程（扫码/一键授权）：
+
+1. 经 `openmobile.qq.com/oauth2.0/m_authorize`（client_id=offer_id）进入 QQ 互联授权，取二维码（`ssl.ptlogin2.qq.com/ptqrshow`），轮询 `ptqrlogin` 等确认，处理 ptui 回调与重定向链，最终在 `graph.qq.com/oauth2.0/authorize` 完成授权拿 code。
+2. code 经 `ysdk.qq.com/cmd/QQCodeLogin` 换 openid/atk/pf/pfkey；或隐式授权经 `ysdk.qq.com/auth/qq_verify_login` 校验。昵称经 `graph.qq.com/user/get_user_info`。
+3. 准备会话：QQ atk 无公开续期路径（待真机验证），失效重新扫码；extra_data 含 login_type=2、session_type=kp_actoken 等。
+
+失效与风控：QQ 扫码链路长、重定向多，是全渠道里最易碎的流程；微信/QQ 账号在别处退出、改密码都会使 token 失效。YSDK 请求签名（sig 计算）细节待真机验证。
+
+## 7. 一期全量范围、内部实现顺序与验收标准
+
+用户已定：一期就要全量交付，不分三期。一期范围包含核心框架、iOS 官服、安卓官服，以及全部渠道：华为、荣耀、vivo、B站、4399、九游 UC、233乐园、应用宝（微信/QQ 双入口）。下面的顺序只是内部实现次序，不构成对外分期交付；全部渠道接入并通过各自验收（或按 7.3 标注未实测）后，一期才算完成。
+
+### 7.1 内部实现顺序
+
+1. **核心与官服双模式**：入口分发、状态存储、面板（模式切换/账号管理/自检页）、uni_sauth 改写引擎、MPay 扫码桥、iOS 官服透传与安卓官服平台改写、Stash 覆写骨架（MITM 先含网易域名与控制台域名，随渠道接入补 4399/vivo 回调域名）。
+2. **华为**：有真机账号可全链路验证，作为渠道适配器接口与改写引擎的验收基准；华为跑通前不并行铺其他渠道，避免接口设计返工。
+3. **其余渠道逐个接入**：建议次序为 B站、4399（扫码/OAuth，流程短）→ 荣耀、vivo（与华为同源/网页授权）→ 应用宝微信、QQ（YSDK 双入口）→ 九游 UC（加密层最重）→ 233乐园（滑块+双 Token 最复杂）。每个渠道接入时同步补面板登录 UI（扫码、OAuth 跳转、短信表单、滑块）与覆写规则，接入一个、mock 测一个、标注一个实测状态，不攒批。
+
+### 7.2 验收标准
+
+- 本地 mock：Node vm 模拟 Stash 全局对象（`$request`/`$response`/`$persistentStore`/`$httpClient`/`$done`），覆盖面板首页与状态 API、各渠道登录发起/轮询/续期/准备会话、uni_sauth 改写与签名复算、响应回填、透传兜底（签名不符/模式异常/凭证缺失）。九游加密层单独做向量测试（固定密钥加解密往返、RSA 填充格式）。
+- 真机：华为网页登录保存账号 → 游戏内渠道服秒登成功 → 游玩二次鉴权正常；切 iOS 官服、安卓官服各登录一次；凭证检测续期可用；关 Stash 后控制台入口不可用属预期。其余有测试账号的渠道真机全链路（登录保存→秒登进游戏→检测续期）；QQ 扫码链路单独留调试轮次。
+- 无测试账号的渠道按 7.3 标注未实测，只验到接口层，不阻塞一期交付，但不得宣称已实测。
+- 与现版并行：新旧覆写不同时启用；一期验收通过前现版保留为备用。
+
+### 7.3 无测试账号渠道的标注方式
+
+- 面板渠道卡片显示状态徽标：`已实测` / `未实测（无测试账号）` / `接口异常`，未实测渠道在添加账号前弹一次说明。
+- 自检页对未实测渠道只报告「流程走通到哪一步」，不宣称可进游戏。
+- 文档与更新日志同步标注；拿到测试账号验证后才摘掉未实测标记。
+
+## 8. 自检诊断与更新维护
+
+### 8.1 自检/诊断设计
+
+- 面板自检页逐项显示：Stash 覆写启用状态（脚本能感知到的部分）、当前模式、各渠道账号摘要与上次准备会话的 diag（缓存/续期成功/失败阶段+状态码+渠道错误码）、最近一次 uni_sauth 改写结果（时间、模式、成功/透传原因）、脚本版本。
+- 诊断信息只含状态码、阶段名、错误码、时间，**不含 token、不含完整请求体**；一键复制诊断文本方便发给维护者排查。
+- 每个适配器的失败都要落到结构化 diag，禁止静默失败；透传兜底必须记录原因。
+
+### 8.2 更新维护流程
+
+- 维护责任在我们自己：华为/网易/各渠道改接口、光遇大版本更新，都由我们修。
+- 上游信号：定期看 Naptila/netease-android 的提交记录当变更信号——它改了某渠道，说明该渠道接口可能变了；我们只核对机制事实、用自己的代码修，不复制其代码。盯信号不等于跟随更新，自研版不自动拉取任何远程代码。
+- 修复流程：自检页定位断点 → 本地 mock 复现 → 改适配器 → mock 回归 → 真机验证 → 发新版覆写链接并同步私有仓库 → 更新本规格的待验证标注。
+- 版本管理：脚本与覆写同版本号，面板显示当前版本；新版发布说明写清改了哪个渠道、是否需要重新登录。
+
+### 8.3 托管与分发
+
+- 源码存私有仓库（不公开）；脚本托管地址需 Stash 能直接拉取，临时链接过期要提前换新并通知用户重新导入。
+- 长期方案候选：自有域名静态托管（只放脚本文件，不放源码仓库）、对象存储直链。选定前维持临时链接+文件附件双交付。
+
+## 9. 安全边界
+
+### 9.1 凭证存储
+
+- 长期凭证（serviceToken、refresh_token、Cookie、access_key 等）以明文 JSON 存 Stash 本地持久化存储；关 Stash、重启手机不消失，删账号/清脚本数据/卸载 Stash 才清除。
+- 面板 API 与自检页永不回传 token 原文；日志不记录 token 明文，只记状态码与长度级信息。
+- **不要导出或分享** Stash 配置、覆写备份、抓包记录、HAR、代理日志、本地存储备份，其中可能含节点、证书与全部渠道凭证。
+
+### 9.2 MITM 范围
+
+- 只解密第 3.2 节列出的域名，不是全局解密；但用户必须在本机生成并完全信任 Stash 的 CA 根证书，脚本能读写命中域名的登录流量，这是方案固有前提，安装时必须明示。
+- 控制台自定义域名仅在 Stash 开启时是面板；关闭 Stash 打开是普通网页，不要在里面输入任何账号密码。面板内所有登录都应跳转/扫码到渠道官方页面完成，面板本身不收集渠道密码（短信验证码除外，且只转发给渠道官方接口）。
+
+### 9.3 账号风险
+
+- 改写登录请求属于第三方工具行为，渠道与网易官方不保证不封号；设备指纹伪装、异地登录、频繁切换账号都会抬高风控概率。
+- 降低风险的做法：设备指纹持久化复用、续期走官方静默接口、不高频轮询、失效时先检测续期再重新登录、不多开同账号。
+
+### 9.4 充值限制
+
+- 渠道服模式下游戏内充值走 App Store 内购，与渠道计费体系对不上，服务器会拦截，强行尝试可能扣款不到账。**不要在渠道服模式下用 App Store 充值**，也不要用代充。
+- 正确方式：在安卓设备上用对应渠道包登录同一账号、用渠道支付充值，或走渠道官方直充入口（充前确认渠道与角色）；充完回 iPhone 继续玩，数据同一份。
+
+## 10. 待真机验证清单
+
+以下事项在真机调试时逐项确认并回填本文档：
+
+1. 光遇 uni_sauth 实际命中的 `mgb-*` 子域（现版列 g37，是否准确、是否多子域）。
+2. 华为 session 拼接格式与 extraReq/extraSeed 完整字段集；响应回填 props 的确切字段。
+3. MPay 扫码桥各接口响应结构、桥接账号字段、login_methods/config 改写开关的最小集。
+4. 种子串（SAUTH_STR）字段顺序、跳过字段集、各渠道转义规则（escapeSlash 等）。
+5. 安卓官服与 iOS 官服光遇角色数据互通情况。
+6. B站/4399 已按 11.4/11.5 实现，待真机登录与秒登；4399 游戏版本字段是否需跟随渠道包更新待观察。
+7. 九游已按 11.6 实现信封/初始化/短信/续期，待真机短信登录与秒登；公钥轮换与短信频控待观察。
+8. 233 已按 11.7 实现滑块/短信/聚合/续期，待真机拖动滑块、短信登录与秒登。
+9. 荣耀/vivo 已按 11.2/11.3 实现，待真机扫码/网页登录、小号切换与秒登；vivo Cookie 有效期待观察。
+10. 应用宝已按 11.8 实现微信/QQ 扫码与续期，待真机扫码与秒登；QQ 重定向链稳定性与 atk 失效表现待观察。
+11. 新旧覆写状态迁移：Stash 持久化存储是否跨覆写共享、旧键可否被新脚本读取。
+12. Stash 正则引擎对负向前瞻等语法的兼容性（面板 API 子路径区分）。
+
+## 11. 协议事实核对记录（2026-12-28）
+
+用户授权学习原版实现方法后，逐渠道核对协议事实并补记于此（只记事实，不含原版代码）。自研版 1.1.0 起按本节实现；仍需真机验证的项保留在第 10 节。
+
+### 11.1 华为
+
+- 二维码申请：POST `https://id1.cloud.huawei.com/DimensionalCode/getqrInfo?Version=53000&cVersion=HwID_5.3.0.312&blackScreen=0&appBrand=HUAWEI&ctrID=<毫秒时间戳+19位数字>`，form 体 `version=53000&appID=com.huawei.hwid&loginChannel=7000700&reqClientType=701&confirmFlag=1&lang=zh_CN`；请求头 `Authorization: <毫秒时间戳>`、UA `com.huawei.hwid/5.3.0.312 (Linux; Android 12; SM-G9910) RestClient/5.3.0.312`。响应 JSON 含 `qrToken`、`content`（二维码内容，同时是本机网页登录地址）、`qrCode`；需保存响应 Cookie 供轮询。
+- 轮询：POST 同域名 `/DimensionalCode/async`（query 同上），form 体 `qrToken=<qrToken>`，带 Cookie。响应出现 `userID` 即已确认，字段含 `accountType`、`userAccount`、`siteID`、`code`；未确认时只有 `resultCode`。
+- 换 serviceToken：POST `https://setting1.hicloud.com/AccountServer/IDM/loginByQrCode`（query 同上），XML 体 `LoginByQrCodeReq`，要素：version=53000、accountType/userAccount/userID/qrCode/qrSiteID/code（来自轮询响应）、appID=com.huawei.hwid、reqClientType=7、loginChannel=7000000、osVersion=12、uuid 与 deviceInfo.deviceID 为持久化 device_uuid、deviceType=6、terminalType=Android、loginType=1。响应 XML 含 `serviceToken`、`nickName`。
+- 设备指纹：device_uuid（UUID）、deviceId（64 位十六进制）、deviceIdType=4、brand/manufacturer=HUAWEI、phoneType=ALN-AL00、androidVersion=12，持久化复用。
+- 静默换 accessToken：POST `https://oauth-login.platform.hicloud.com/oauth2/v3/silent_token?client_id=<app_id>&sdkVersion=61400300&ctrID=<...>`，form 参数 `grant_type=service_token`、`service_token=<serviceToken 前20字符 + sha256(serviceToken + ":" + 包名)>`、`scope=openid`、`device_type=6`、`package_name`、`siteId=1`、`device_id=<device_uuid>`、`need_code=true`、`client_id=<app_id>`。响应 `access_token`、`open_id`、`expire_in`（约 3600 秒）。
+- gameAuthSign：POST `https://jgw-drcn.jos.dbankcloud.cn/gameservice/api/gbClientApi`，form 参数含 HMS 版本组（hmsSdkVersionCode=60100302、hmsSdkVersionName=6.1.0.302、hmsApkVersionName=6.14.0.302、hmsApkVersionCode=61400302、kitver=61400300、thirdAppVersion=1.5.99、clientPackage=com.huawei.gamebox）、locale=zh_CN、timeZone=Asia/Shanghai、serviceType=47、odm=0、countryCode=CN、deviceId/deviceIdType/brand/manufacturer/phoneType/androidVersion、method=client.hms.gs.getGameAuthSign、appId、cpId、gamePackage、idType=2、gamePopTime=0、extraBody=`json={"appId":...}`、accessToken。成功判定 `rtnCode="0"` 且含 playerId/gameAuthSign/ts；`rtnCode="2"` 时强制刷新 accessToken 重试一次。
+- prepare 输出：uid=playerId，session=gameAuthSign；extraReq 含 is_unisdk_guest=0、anonymous=""、get_access_token="1"、extra_data=playerLevel（缺省 "1"）、timestamp=ts、realname=`{"realname_type":0,"duration":0}`；extraSeed 同 extraReq 去掉 is_unisdk_guest。
+
+### 11.2 荣耀
+
+- 常量：app_id `104450825`、包名 `com.netease.sky.honor`、sdk_version `2.0.17.301`（仅 uni_sauth 声明）、账号应用 `com.hihonor.id` 9.0.2.351、接口版本 `60101`；cp_id 全流程不发送。游戏中心 `gamecenter-api-drcn.hispace.hihonorcloud.com`，apkVer `20014303` / `2.0.14.301`、coreVer `80014303`、areaId `1`、chId `HONOR_01`、ams 包 `com.hihonor.gameassistant.gameservice`。
+- 站点三元组（二维码 / loginByQrCode / silent_token 主机）按 siteId 选择：1=`hnid-drcn.cloud.hihonor.com` / `hnid-drcn.platform.hihonorcloud.com` / `login.platform.hihonorcloud.com`；5、7、8 为海外站（dra/dre/drru），未知回退 1。
+- 设备：accountDeviceId（UUID）、gameDeviceId（64 位十六进制）、brand/manufacturer=HONOR、phoneType=PGT-AN10、androidVersion=13，持久化复用。
+- 账号类通用封装：POST，query `Version=60101&cVersion=HiHonorID_9.0.2.351&blackScreen=0&appBrand=HONOR&ctrID=<毫秒时间戳+19位数字>`（silent_token 另加 client_id）；头含 x-apk-version、PKG、UUID、Authorization=<毫秒时间戳>（silent_token 改 PKG 为游戏包名、加 APPID/UID、去掉 Authorization）；Cookie jar 随响应 Set-Cookie 合并；form 严格百分号编码；不自动重定向/Cookie。
+- 二维码申请：POST 站点[0] `/DimensionalCode/getqrInfo`，form `version=60101&appID=com.hihonor.id&loginChannel=7000700&reqClientType=701&confirmFlag=1&lang=zh_CN`。响应 `content`（二维码文本且为本机网页登录 URL）、`qrToken`、可选 `qrCode`；从 content 的 query 解析 `qRCode`、`qrSiteID`（缺省 1），三者齐全才成功。
+- 轮询：POST 站点[qrSiteID][0] `/DimensionalCode/async`，form 只有 `qrToken`，带 Cookie 并回存。`resultCode=103000201` 过期，`103000202` 已扫待确认，`0` 且 userID+code 非空为确认（另取 siteID/accountType/userAccount/riskToken），其余等待。
+- 换 serviceToken：POST 站点[siteID][1] `/AccountServer/IDM/loginByQrCode`，Content-Type `text/html; charset=UTF-8`，XML 根 `LoginByQrCodeReq`：version=60101、accountType/userAccount/userID/qrCode/qrSiteID/code、appID=com.hihonor.id、reqClientType=7、loginChannel=7000000、osVersion=13、plmn 空、uuid=accountDeviceId、languageCode=zh_CN、deviceSecure=0、mainAcctLogin=1、clientID 空、riskToken、deviceInfo（deviceID=accountDeviceId、deviceType=6、terminalType=Android）、loginType=1。响应 XML 取 serviceToken（必需）、userID、nickName。
+- silent_token 换 OAuth code：serviceToken 长度须 ≥20；发送值 = 前 20 字符 + sha256(serviceToken + ":" + 包名)。POST 站点[siteId][2] `/oauth2/v3/silent_token`，form：grant_type=service_token、service_token=变换值、scope=openid、device_type=6、package_name、siteId、device_id=accountDeviceId、need_code=true、app_version 空、client_id=app_id。响应只取 `code`。
+- 聚合登录：POST 游戏中心 `/game/union/sdk/v1/aggregate/login`，JSON 头 apkVer/core-version/Area-Id/sdk-version(=coreVer)/x-uuid(=gameDeviceId)；体含 amsPackageName、appId（字符串）、oauthCode、realNameAuthMode=0、scene=0、trackingStr 空、tInfo（openId/accessToken 空、randomId=gameDeviceId、chId、pName、apkVer 数字、apkVerName、hman、htype、osVer、language=zh_CN）。响应兼容 loginData/data 与 data.data 双层嵌套，两层 errorCode 非 0 失败，数据层 unionToken.openId+token 齐全才成功，另取 displayName；unionToken 整体保存。登录时 silent/aggregate 任一失败整次报错不存凭证。
+- configLogin 续期：POST `/game/union/sdk/v1/aggregate/configLogin`，体含 amsPackageName、appVersionCode=0、realNameAuthMode/scene/trackingStr、tInfo（openId/accessToken 填 unionToken），不带 appId/oauthCode；必须返回新 unionToken。
+- prepare：先 configLogin，失败走 silent→aggregate，两路失败沿用旧 unionToken。uid=unionToken.openId，session=unionToken.token，escapeSlash=false；extraReq={is_unisdk_guest:0,get_access_token:"1",realname:'{"realname_type":0,"duration":0}'}，extraSeed 仅 realname。
+
+### 11.3 vivo
+
+- 常量：包名 `com.netease.sky.vivo`、sdk_version `4.7.2.0`；union 接口带固定桌面版 Edge UA；无设备字段。
+- 登录页：`https://passport.vivo.com.cn/#/login?client_id=67&redirect_uri=https%3A%2F%2Fjoint.vivo.com.cn%2Fgame-subaccount-login%3Ffrom%3Dlogin&cha=1`（hash 路由，redirect_uri 解码为 `https://joint.vivo.com.cn/game-subaccount-login?from=login`）。
+- 回调捕获：response 阶段严格匹配 `https://joint.vivo.com.cn/game-subaccount-login`（可选 query），query 须含 openid；Cookie 以请求头 Cookie 为底叠加响应 Set-Cookie。拉小号失败时 900ms 后给自身 URL 加/递增 `_vretry` 重载（上限 2），仍失败返回失败页。
+- 小号列表：GET `https://joint.vivo.com.cn/h5/union/get?gamePackage=com.netease.sky.vivo`，头 Cookie+桌面 UA。响应 `{code,msg,data:{openId,nickName,subAccounts:[{subOpenId,nickName}]}}`，code===0（数字）且 data 为对象才成功；subOpenId 转字符串过滤空，nickName 缺省「默认帐号」；Set-Cookie 合并回存。回调内最多尝试 2 次（间隔 500ms）。
+- 选号：优先沿用同 openId 旧凭证的 subOpenId，否则选第一个；登录不弹选择，事后在面板切换。凭证保存 openId、nick=主nick-小号nick、subOpenId、openToken、subAccounts、Cookie。
+- 换 openToken：POST `https://joint.vivo.com.cn/h5/union/use`，form `noLoading=true&subOpenId=<小号>&gamePackage=com.netease.sky.vivo`，Content-Type 无 charset。响应 code===0 且 data 为真值，**data 本身即 openToken 字符串**。登录时预取一次，失败 300ms 后重试，仍失败也保存凭证（openToken 空）待 prepare 再换；面板切小号同样调此接口，无论成败保存新 subOpenId。
+- prepare：每次调 union/use，成功更新 openToken/Cookie，失败沿用缓存 openToken，从未拿到才报错。uid=subOpenId，session=openToken，escapeSlash=true；extraReq/extraSeed 同 11.4（realname age=22）。
+
+### 11.4 B站
+
+- 签名：参数排除 sign 与 null/undefined（空串保留），按名升序只拼值（无名、无分隔），末尾加 app_key 后 MD5 小写，结果放 sign；表单严格百分号编码（额外编码 !'()*）。
+- 二维码生成：POST `wpg-api.biligame.com/api/pcg/qrcode/login/generate`，参数 game_id=833、timestamp（秒）、sign。成功 code===0 且 ticket 非空；响应 ticket、redirect_url（缺省 https://game.bilibili.com/sdk/scanH5/）、game_base_id。二维码内容拼装：redirect_url + (?或&) + ticket=<严格编码> + &fromNative=false&id=<game_base_id>。
+- 轮询：POST `.../qrcode/login/status/poll`，参数 game_id、is_gov_ver=1、merchant_id=""、ticket、timestamp、zone_id=""、sign。成功 code===0 且 access_key、uid 非空；保存 uid、accessKey、nick=uname、expires（缺失为当前秒+30天）。非成功一律等待中，不区分过期。
+- auto.login：POST `.../api/pcg/auto.login?<参数>` 查询串、空体，参数 access_key、game_id、is_gov_ver=1、sign（无 timestamp）。成功 code===0 且 uid 非空才更新 uid/access_key/uname；失败沿用已存凭证。
+- prepare：uid、session=accessKey、escapeSlash=true（整个 uni_sauth JSON 体中 / 转义为 \/ 后签名）；extraReq={is_unisdk_guest:0,get_access_token:"1",realname:'{"realname_type":0,"age":22}'}，extraSeed 仅 realname。
+
+### 11.5 4399
+
+- 无签名。三步均为 POST form（charset=UTF-8），UA `Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36`，体首项 device=<严格编码的设备 JSON>。
+- device JSON 字段顺序：DEVICE_IDENTIFIER（持久化，默认 pc-idv-login）、PLATFORM_TYPE=android、SDK_VERSION=3.16.0、GAME_KEY=114816、GAME_VERSION=0.14.0、GAME_VERSION_CODE=140（数字）、BID=com.netease.sky.m4399、RUNTIME=android、CANAL_IDENTIFIER=4399com、UDID、DEBUG="false"、VIP_INFO=""、TEAM=0、UID（仅 refresh 步填 uid，其余空串）、SCREEN_RESOLUTION=1080*1920、DEVICE_MODEL=Pixel 7、SYSTEM_VERSION="13"、NETWORK_TYPE=wifi。
+- UDID 62 字符：本地时间 YYYYMMDDHHmmss + md5(随机32位十六进制) + "00" 为 48 字符前缀，再接 md5("cn.m4399.uuid"+前缀) 前 14 位；持久化复用。
+- 登录页：POST `m.4399api.com/openapiv2/oauth.html`，业务参数 top_bar=1；成功 code==="607" 且 result.login_url（或 login_url_backup）非空，浏览器打开该地址。
+- 回调：`m.4399api.com/openapi/oauth-callback.html` 响应体 JSON，code 为 "100"/"200" 且 result.uid、result.state 非空为成功；uid/state/access_token/nick|username 在 result 内，refresh_token 在回调 URL 查询串。
+- 续期：先 POST `openapiv2/oauth-getinfobyrefresh.html`（device.UID=uid，参数 refresh_token、source=4399、cloud_ext=""），成功更新 uid/state/access_token（不更新 refresh_token/nick）；再 POST `openapiv2/oauth.html`（device.UID=""，参数 state、source=4399、refresh="1"），成功只更新 uid/state。双路失败沿用缓存 state；prepare 前置要求 uid+state 齐全。无子账号概念。
+- prepare 输出与 B站相同形态：session=state、escapeSlash=true、extraReq/extraSeed 同 11.4。
+
+### 11.6 九游
+
+- 常量：uc_game_id `918836`（数字）、sdk_version `9.7.12.0`、version_name `0.16.5`、version_code `412659`（数字）；UC appId `17`、客户端 SDK `9.8.1.4`。
+- 设备指纹持久化：androidId（16 位十六进制）、utdid（24 位十六进制）、csid（UUID）、firstInstallTime（毫秒）、rsaVer（初始 1）、rsaPubKeyB64（初始公钥）、werewolf/si（初始空，初始化回填）。
+- 加密信封（全部接口共用）：明文 JSON `{id:毫秒时间戳, service, data, game, client}`。game 含 cpId=0、gameId、channelId/serverId/serverName/roleId/roleName/roleLevel/zoneId/zoneName/apkChannelId、versionCode、versionName、brandId=JY、firstInstallTime、packType=net、sign 空、runtimeType 空。client.ex 为竖线拼接指纹串（werewolf/orient=L/sola=MD5空串大写/csid/netType=-2/bssid=02:00:00:00:00:00/utdid/net_id=-1/imsi 空/osId=androidId/resY=1080/resX=1920/ssid=<unknown ssid>/mac 空/kaisa=MD5(csid)大写/ackerman=MD5(androidId)大写/imei 空/mikasa=MD5空串大写/model=Pixel 6/mobi 空/net=wifi/uya=MD5(utdid)大写/oaId=null），另有 fr=`API Level-33 - Google Pixel 6-13`、os=android、si、ve/mve=9.8.1.4、appId=17、apiLevel=33、ssid。
+- 加密：每请求随机 16 字节 AES 密钥 + 16 字节 IV，明文 AES-128-CBC+PKCS#7；密钥与 IV 分别用 RSA PKCS#1 v1.5 公钥加密。信封 `{k:b64(RSA(AES密钥)), i:b64(RSA(IV)), d:b64(AES密文), v:rsaVer}`。初始公钥为 SPKI DER Base64（512 位模数、指数 65537）：`MFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBAKjnX9Dkb4gVT2PbXg9QLPUSmoOQndKra4wfGwub16R/zjdqLJgDo6DisetD4diIw/1gjdSU+6nCEaiK+5a9F/8CAwEAAQ==`，v=1；初始化可轮换。
+- 请求：POST `http://<host>/ng/client/<service>?ver=0&df=adat&os=android`（必须 HTTP，HTTPS 会被重置）；头 Content-Type=application/x-www-form-urlencoded（体实际为信封 JSON）、User-Agent 为字面量 `okhttp/${project.version}`、Host=<host>；不自动重定向/Cookie。短信服务走 `sdk-account.9game.cn`，其余走 `sdk.9game.cn`。
+- 响应：JSON `{c:外层码, d:b64密文}`，用本次请求同一 AES 密钥+IV 解密得 `{state:{code,msg}, data}`；成功一律 `state.code==1`；无 d 视为无业务数据。
+- 初始化（si 已有则跳过）：先 `system.getSecurityKey`（data={}），成功且 `data.securityKey` 形如 `<版本号>|<SPKI Base64>` 且可解析时更新 rsaVer/rsaPubKeyB64，`data.device` 或 `data.crcCode` 存为 werewolf，此步失败不阻断；再 `si.apply`（data={}），成功存 `data.si`，此步失败不吞。
+- 发短信：`unifiedAccount.sendSmsCode`，data={mobile, countryCode:"86"}。失败且此前已有 si 时，公钥/rsaVer 重置回初始、si 清空、强制重跑初始化后重试一次。
+- 短信登录：`unifiedAccount.loginBySmsCode`，data={mobile, countryCode:"86", smsCode, loginType:1}，多账号二次提交再加 serviceTicket、accountId。`state.code==214` 为多账号，`data.accountList[]` 含 accountId/description/accountRemark，另有 data.serviceTicket；选定后以同一验证码回提。成功取 data.sid、data.accountId（或 ucid）、data.refreshToken、data.timeout（秒，缺省 86400），昵称取 mobile||nickName||userName||accountId；sid/accountId 缺一失败。
+- prepare/续期：强制刷新、缺 sid/accountId 或距过期 ≤300 秒时调 `ucid.user.refreshLogin`（data 只有 sid、refreshToken），先跑初始化；成功更新 sid/accountId/refreshToken/过期。续期失败沿用缓存 sid+accountId。uid=accountId，session=sid，escapeSlash=true；extraReq/extraSeed 同 11.4。
+
+### 11.7 233乐园
+
+- 常量：app_key `168061442297`、cp_id `168061`、login_channel `233leyuan`、app_channel `allysdk.233leyuan`、包名 `com.netease.sky.meta`、version_name `0.17.0`、version_code `431999`、MPG SDK `30222`、sdk_version `3.2.22`。
+- 设备持久化：udid（UUID）、imei（86+13 位数字）、onlyId（16 位十六进制）、model=ALN-AL00、brand=huawei；请求靠 onlyId，udid/imei 不进请求头。
+- 加解密：AES-128-ECB+PKCS#7，密文 Base64 作请求体。加密密钥=onlyId 偶数下标字符拼串、不足 16 位右侧补 0 的 UTF-8 字节；解密密钥=奇数下标字符逆序、补 0 到 16 位。加密请求头带 `Ed-Version: AO`、Content-Type text/plain。响应头 Ed-Version=AO 或 Content-Type text/plain 或正文不以 `{` 开头时，Base64 解码后用解密密钥 ECB 解密。响应根 `{code,message,data}`，成功码只有 200。
+- App 接口（`https://api.233lyly.com`）公共头：uuid 空、onlyId、appVersionCode=4918769、channelId/apkChannelId=official、iosAndroid=a、selfPackageName=com.meta.box、supportAbi/appAbi=2、deviceBrand/deviceModel、systemVersion=13、systemVersionCode=33、Accept=application/json；明文 Content-Type=application/json; charset=UTF-8，加密改为 text/plain+Ed-Version。appKey/cpId 不进 App 接口。
+- Combine 接口（`https://combine.233lyly.com`）恒加密，头：appKey、cpId、gamePackageName=com.netease.sky.meta、selfPackageName=com.meta.box、appVersionCode=0、gameVersionCode=431999、sdkVersion=30222、onlyId、env=system、metapaychannel 空、Content-Type text/plain、Ed-Version AO；续期再加 uuid 与 Authorization 或 sessionId。
+- 滑块出图：POST `/verification/captcha/create`，加密体 `{bizCode:"ly_login_1wd65k6j", type:"blockPuzzle"}`。响应 data={token, image:背景图 PNG Base64, param:{blockImage:滑块图 PNG Base64}}；宽高从 PNG 头解析，兜底背景 310×155、滑块 47×155。
+- 滑块校验：POST `/verification/captcha/verify`，加密体 `{token, points:"{\"x\":<保留1位小数>,\"y\":5.0}"}`（points 为 JSON 字符串，y 固定 5.0；x 按 round((背景宽-滑块宽)*拖动比例*10)/10 换算）。成功 code=200 且 data.verificationToken 非空。滑块 x 必须由用户在面板拖动产生，无图像识别/轨迹模拟。
+- 发短信：POST `/auth/v1/sms/phone/login/with/length`，明文体 `{phoneNumber, verificationToken?}`。可先不带 token 试发，code=151000 表示需要滑块（再走出图→拖动→校验→带 token 重发）。成功 code=200 且 data.success!==false；data.length 为验证码位数（4 或 6，缺省 6）。手机号须匹配 `^1\d{10}$`。
+- 登录：POST `/auth/v1/phone/login`，明文体 `{phone, phoneCode, enableDoubleToken:true}`。响应 data={accessToken, refreshToken, accessTokenExpire（绝对过期时刻，<1e12 按秒、否则毫秒）, myInfo:{nickname,...}}。拿到 accessToken 后立即走聚合链，全部成功才算登录完成。
+- 聚合链：① POST `https://sso.233lyly.com/sso/sdk/empower/v2/check`，明文 JSON，头仅 Content-Type/Accept/appKey，体 `{selfPkgName:"com.netease.sky.meta", biz:"game"}`，取 data.tempToken；② POST `.../empower/v2/auth/token`，体 `{tempToken, userAuthToken:accessToken, permissionList:["user_info"]}`，取 data.authToken；③ POST `https://combine.233lyly.com/combine/auth/v2/account/sso/check`，加密体 `{authToken}`+Combine 公共头，响应 data={combineToken, myInfo:{uuid, sessionId, nickname, bindIdCard, age}}（uuid 可回退 data.uuid，sessionId 只在 myInfo）；uuid/sessionId 缺一失败。
+- 续双 Token：POST `/auth/v1/double/token/renew`，明文，App 公共头+`isAuthorizable:"false"`，体 `{accessToken, refreshToken}` 两者都带；响应新双 Token 与 accessTokenExpire。
+- Combine 续期：POST `/combine/auth/v2/account/check`，加密体 `{}`，额外头 uuid+Authorization=<combineToken 原样，无 Bearer>；失败且有 sessionId 时改带 uuid+sessionId 头重试。响应解析同 sso/check，combineToken 缺失沿用旧值。
+- prepare 顺序：有 uuid+(combineToken|sessionId) 时每次先调 account/check；失败走 App Token 路径（有 refreshToken 且无 accessToken 或距过期 ≤300 秒先续双 Token，再跑聚合链；聚合失败且本轮未续过 Token 时续 Token 后重试聚合一次）；全部失败沿用缓存 uuid+sessionId。uid=uuid，session=sessionId，escapeSlash=true；extraReq={is_unisdk_guest:0,get_access_token:"1",realname:'{"realname_type":0,"age":<myInfo.age或22>}' }，extraSeed 仅 realname；combineToken 只存本地不进 uni_sauth。
+
+### 11.8 应用宝（微信/QQ）
+
+- 常量：wx_app_id `wx365db603f56bf4da`、offer_id `1109425751`、sdk_version `2.2.2`；login_type 微信 8、QQ 2。YSDK 签名 `sig=MD5(毫秒时间戳字符串 + "5C2F##3[6$^(68#%#D3E96;]35q#FB46")` 小写十六进制；微信申请与校验共用同一 ts/sig，QQ 隐式校验用新 ts/sig。YSDK GET 不带特殊 UA/Content-Type。
+- 微信申请：GET `https://ysdk.qq.com/auth/wx_scan_code_login?noncestr=netease-all-<ts>&scope=snsapi_userinfo,snsapi_friend,snsapi_message&wx_appid=<wx_app_id>&loginplatform=2&sig=<sig>&appid=<wx_app_id>&timestamp=<ts>`（无 offerid/state），HTTP 200 且 ret=0 成功。
+- 微信取码：把申请响应删掉 ret/msg 后其余字段原样作查询串，GET `https://open.weixin.qq.com/connect/sdk/qrconnect?<字段>`，响应 JSON `{uuid, qrcode:{qrcodebase64}}`，二维码以 `data:image/png;base64,<qrcodebase64>` 图片展示；存 uuid+ts+sig。
+- 微信轮询：GET `https://long.open.weixin.qq.com/connect/l/qrconnect?f=json&uuid=<uuid>`，响应 `{wx_errcode, wx_code}`：403 用户取消、402 过期、无 wx_code 时 404 已扫待确认、其余（含 408）等待；出现 wx_code 即授权成功。
+- 微信校验：GET `https://ysdk.qq.com/auth/wx_verify_code?channel=00000000&code=<wx_code>&offerid=<offer_id>&platform=desktop_m_wechat&client_hope_switch=1&wx_appid=<wx_app_id>&version=2.2.2&sig=<原sig>&anti_hope_switch=1&appid=<wx_app_id>&timestamp=<原ts>`。成功 HTTP 200、ret=0 且有 openid/atk；凭证 openid/atk/rtk/atk_expire（秒，缺省 7200）/pf/pfKey（大写 K），另存签发时刻。昵称 GET `https://api.weixin.qq.com/sns/userinfo?access_token=<atk>&openid=<openid>` 取 nickname（非致命）。
+- 微信续期：issuedAt+atkExpire>now+120 秒视为有效；失效且有 rtk 时 GET `https://api.weixin.qq.com/sns/oauth2/refresh_token?appid=<wx_app_id>&grant_type=refresh_token&refresh_token=<rtk>`，须同时有 access_token 与 refresh_token 且无 errcode 才更新 atk/rtk/openid/expires_in（缺省 7200）/签发时刻，pf/pfKey 不更新；续期失败沿用缓存 atk。强制检测且无 rtk 时 GET `https://api.weixin.qq.com/sns/auth?access_token=<atk>&openid=<openid>`，errcode=0 记有效（仅诊断）。
+- QQ 全程 iPhone UA，关闭自动重定向与自动 Cookie，手动合并 Set-Cookie 并带 Referer 链。入口 GET `https://openmobile.qq.com/oauth2.0/m_authorize?client_id=<offer_id>&scope=all&redirect_uri=auth://tauth.qq.com/&style=qr&response_type=code`，从响应 Location（含 xlogin）或正文 `var src="..."` 取 xlogin URL 并保存其查询串；GET xlogin（Referer=m_authorize、带 Cookie），从正文提取 `ptui_version=encodeURIComponent("<jsVer>")`。
+- QQ 出码：GET `https://ssl.ptlogin2.qq.com/ptqrshow?s=8&e=0&appid=716027609&type=1&t=<随机数>&u1=http%3A%2F%2Fconnect.qq.com&daid=381&pt_3rd_aid=<offer_id>`（Referer=xlogin、带 Cookie）。响应 JS 文本 `ptui_qrcode_CB({qrcode:"<二维码URL>"})`，须拿到 qrsig Cookie；二维码内容即该 URL，本机一键授权链接 `wtloginmqq3://ptlogin/qlogin?qrcode=<URL编码的二维码URL>`。存 qrsig、全部 Cookie、xloginUrl/查询串、mAuthUrl、jsVer。
+- QQ 轮询：GET `https://ssl.ptlogin2.qq.com/ptqrlogin?u1=http%3A%2F%2Fconnect.qq.com&from_ui=1&type=1&ptlang=2052&ptqrtoken=<hash33(qrsig)>&daid=381&aid=716027609&pt_3rd_aid=<offer_id>&pt_openlogin_data=<URL编码(xlogin查询串+"&pt_flex=1")>&device=2&ptopt=1&pt_uistyle=35[&jsver=<jsVer>]&r=<随机数>`。hash33：逐字符 `e=(e+(e<<5)+charCode)|0`，结果 `&0x7fffffff`。响应 ptuiCB 参数 [0] 状态码（66 未扫、67 已扫、65/68 过期、0 成功）、[2] 成功跳转 URL、[4] 提示、[5] 昵称。
+- QQ 重定向解析（最多 6 跳）：提取 code 流 `auth://tauth.qq.com/...?code=..&pf=..&pfkey=..` 或隐式流 `https://imgcache.qq.com/open/connect/widget/mobile/login/proxy.htm#access_token=..&openid=..&pay_token=..&expires_in=..`；每跳带 UA/Referer/Cookie 并合并 Cookie，处理 HTML location/meta refresh 与 authorize 表单 POST（缺 g_tk 且有 p_skey/skey 时补 g_tk，初值 5381 同 hash33）。链走完仍持有 p_skey/skey 时兜底 POST `https://graph.qq.com/oauth2.0/authorize`（表单 response_type=code、client_id=offer_id、redirect_uri=auth://tauth.qq.com/、scope=all、state 空、switch 空、from_ptlogin=1、src=1、update_auth=1、g_tk、auth_time 毫秒、ui=UUID，Referer=m_authorize），从 Location/正文提取 code/pf/pfkey。
+- QQ code 换凭证：POST `https://ysdk.qq.com/cmd/QQCodeLogin?`（带尾随 ?），JSON 体 `{"appID":"<offer_id>","loginCode":"<code>"}`，头 Content-Type 为字面量 `json`、Auth-Secret-ID=ysdk、Auth-Request-Time=<秒时间戳>、Auth-Secret-Digest=Base64(HMAC-SHA256(密钥 `yyb@cloud_game:CQ8FA#`，明文 `POST\n/cmd/QQCodeLogin\njson\nysdk\n<秒时间戳>\n<请求体JSON>`))。成功外层 code=0 且 data.ret=0，凭证 data={openID, accessToken, refreshToken, expiresIn（缺省 5184000）}；pf/pfkey 用重定向里的值。
+- QQ 隐式校验：GET `https://ysdk.qq.com/auth/qq_verify_login?channel=00000000&offerid=<offer_id>&atk=<access_token>&ptk=<pay_token>&openid=<openid>&loginType=0&loginplatform=0&platform=desktop_m_qq&isCheckATK=1&isCheckPTK=1&version=2.2.2&sig=<新sig>&timestamp=<新ts毫秒>&appid=<offer_id>&client_hope_switch=1&anti_hope_switch=1&visitor_switch=-1&regChannel=`，HTTP 200 且 ret=0 成功，凭证 openid/atk/rtk/atk_expire/pf/pfKey，缺省回退隐式流原值。昵称 GET `https://graph.qq.com/user/get_user_info?access_token=<atk>&oauth_consumer_key=<offer_id>&openid=<openid>` 取 nickname，失败用 ptuiCB 昵称。
+- prepare：QQ 不做续期/过期拦截直接输出缓存凭证。微信/QQ 输出 uid=openid、session=atk、escapeSlash=true；extra_data JSON 字符串微信为 `{login_type:8, session_id:"hy_gameid", session_type:"wc_actoken", openid, openkey:atk, pf, pfkey, zoneid:"1"}`，QQ 为 `{login_type:2, session_id:"openid", session_type:"kp_actoken", ...}`（zoneid 为字符串）；extraReq={is_unisdk_guest:0,get_access_token:"1",extra_data,realname:'{"realname_type":0,"age":22}'}，extraSeed={extra_data,realname}。
+
+## 12. 功能对照与 MPay 扫码桥协议事实（1.2.0 核对）
+
+### 12.1 功能对照清单（原版 → 自研版 1.2.0）
+
+| 功能 | 自研版状态 |
+|---|---|
+| 打开游戏按钮（app scheme 拉起） | 已补：状态卡内「启动光·遇 / 打开游戏」，普通 scheme 链接 |
+| 二维码图片渲染 | 已修：自研 QR 编码器字节模式/纠错 L/版本 1–14，容量 458 字节；成功只显示白底码图，失败提示并折叠原文 |
+| 本机网页登录 | 已有（华为/荣耀 content URL、QQ 一键授权 scheme） |
+| 扫码轮询/关闭停轮询 | 已有，补关闭按钮 |
+| 模式切换 | 已有；tile 点击只查看详情，切换走账号行按钮 |
+| 账号切换/小号切换 | 已有 |
+| 刷新检测凭证 | 已有；按账号 id 检测，结果持久化回显过期三态 |
+| 删除账号 | 已有带确认；删空当前生效渠道回落 iOS 官服 |
+| 记住扫码账号开关 | 已接通 MPay 改写（见 12.2），默认关 |
+| 系统通知 | 登录成功通知保留；切模式不发 |
+| 自检诊断 | 自研独有；含 lastMpayDiag 折叠展示 |
+| 更新提示 | 不做（定版：不接上游更新源、不加 GitHub 查看/推广链接） |
+| 其他游戏界面 | 不展示（定版），接口代码保留 |
+
+### 12.2 MPay 扫码桥协议事实
+
+- 域名只有 `service.mkey.163.com`。覆写层前缀匹配、脚本内精确分发；规则 name 必须等于 script-provider 名。
+- login_methods：往顶层 `entrance` 二维数组注入 `{type:17, name, login_url/icon_url/icon_url_large/text_color:"", hot:true}`；桥就绪（模式非 ios/official 且有选中账号）时置顶且名为渠道服秒登，否则末尾。ma75 不设 select_platform 组开关（disable_select_platform）。
+- config：改 `data.game.config`：`qrcode_login_allow_third_party_channel=true`、`modules.login.select_platform/qrcode_select_platform=true`、`modules["login.qrcode"]` 的 `enabled=true/allow_mobile=1/allow_third_party_channel=true/allow_scan_mobile_qrcode=true/only_allow_ios_scan=false`；记住扫码开启时加 `web_token_persist`、`web_token_persist_3party`。login_methods 与 config 不分模式始终处理。
+- create_login：request 把 query `cv` 强制改 `c3.15.0`（iOS 原生 cv 不支持扫码方式，是「暂不支持该登录方式」主因之一）；game id 取 `jf_game_id`/`game_id` 最后段。response 含 uuid 且桥就绪时武装 pendingBridgeQr 并改 `query_interval=1`。
+- qrcode/query：uuid 与 pending 一致、120 秒内、桥就绪才伪造：删顶层 code/reason，`qrcode{status:2,uuid,valid:1}`，`login_info{login_channel:"netease",code:"netease_qr_bridge_"+uuid}`，写 confirmedAt。
+- exchange_token（users/login/qrcode/exchange_token）：request 含桥 code 写 15 秒 TTL 标记；response 命中桥 code 或 confirmed 后 15 秒窗口且桥就绪时整包替换 `{user,ext_info}`，user.id 为 16 位纯数字、login_type:1、login_channel:"netease"、昵称字段与 client_data base64、实名/绑定状态字段齐全；强制 200、剥 hop 头与 x-uni-encryption。记住扫码时 ext_info 写 is_remember。
+- users/* 其余接口：request 本地应答（路径/query/体含桥 uid/token）；realname|aas|anti 路径应答实名结构。
+- MPay response 只回 body 或剥 content-length/encoding 等 hop 头，避免长度过期截断。
+
+### 12.3 uni_sauth 回填事实
+
+- 签名 HMAC-SHA256(sign_key, method+path+"?"+query+body+"\n"+ts+"\n"+nonce)，改写后原 ts/nonce 重签并更新 Content-Length；原签名复算不过透传。
+- 渠道模式删 channel_gameid，sdk_ext_info 内 app_channel 改渠道 id、cp 改 "a"（解析失败删字段）。official 仅 platform=ios 且 login_channel=netease 时只改 platform="ad"；ios 模式 ma75 纯透传。
+- 响应校验 HTTP 200 且 code=200。seedObj=完整改写后 payload+sdk_udid+extraSeed，删 hostid/sdklog。props 删大小写变体旧键后回填 SAUTH_JSON=JSON.stringify(seedObj)、SAUTH_STR=全字段 k=v& 拼接（strict 渠道逐值严格编码、username 换响应值）、LOGIN/APP/SOURCE_APP_CHANNEL、SOURCE_PLATFORM="ad"、UID/UIN/CHANNEL_UID、SDK_CHANNEL_ID、SESSION、EXT_ACCESS_TOKEN/EXT_ACCOUNT_ID 空串、有 username 时 FULL_UIN。ma75 不回填 PLATFORM/PAY_CHANNEL。
+
+## 13. 原版机制对齐（1.3.0）
+
+真机抓包（2026-12-28）：login_methods 注入与 create_login cv 改写均生效，
+qrcode/query 每秒轮询始终 status=0，脚本未伪造确认。逐函数对照原版后对齐：
+
+| 机制 | 原版 | 自研版原实现 | 1.3.0 对齐 |
+|---|---|---|---|
+| 桥就绪判定 | activeMode 非官服 + 该游戏配此渠道 + 当前 cred 非空，不验有效性 | 模式非官服 + 账号列表非空 | 同原版：加渠道已配置与 cred 非空 |
+| create_login 武装 | 200+uuid+桥就绪才武装并改 query_interval=1、写 scanner_guide_text；未就绪清 pending | 同条件但无 scanner 提示 | 补 scanner_guide_text，未就绪记原因 |
+| query 确认 | uuid 一致+120 秒内+当刻桥就绪才伪造；未武装静默透传不写状态 | 同条件，但每秒写诊断并整包 saveState | 未确认不写主状态，只写独立诊断槽并记细分原因 |
+| 账号启用 | select 校验存在、同请求设 activeMode 并清 pending | 只写 selected，前端两步 setMode | 原子化同原版，前端一步 |
+| 切官服/删账号 | 切 ios/official 清 pending；删 pending 所属渠道清 pending | 从不清 pending | 同原版 |
+| 登录保存 | 自动设 activeId 并切 activeMode 到该渠道 | 同 | 保持 |
+| 状态保存 | 整包覆盖，但游戏侧未武装不写、瞬时标记独立槽 | 整包覆盖且每请求写诊断 | 合并式保存（顶层+渠道级子键，只写本次改动）；诊断与 exchange 标记独立槽；plan 按游戏分槽 |
+| selected 失效 | activeId 自动修复为首个 | 桥回退首个但 UI 不显示生效 | UI selected 同步回退首个 |
+
+根因判断：旧版每秒 query/login_methods/config 都整包 saveState，并发实例
+（面板切换/登录异步保存与游戏请求）用旧快照互相回滚 accounts/activeMode/
+pendingBridgeQr，表现为切换掉登录、重登后桥仍未就绪或 pending 被清。
+1.3.0 以合并式保存+独立诊断槽消除回滚，面板自检新增桥就绪/生效账号/
+pending 武装/未确认原因（不显示凭证）。
+
+## 14. 全渠道原版对照对齐（1.4.0）
+
+2026-12-28 用户反馈安卓官服点秒登后二维码弹窗一直等待扫码，并扩大范围：
+全部登录机制逐项对照原版（移植版脚本）审计后对齐。原版官服机制要点：
+安卓官服/iOS 官服模式下 MPay 扫码桥禁用（桥只服务渠道模式），官服靠
+真扫码——游戏内扫网易官服码或第三方渠道码，exchange 真实响应被捕获
+（login_channel 与第三方 SAUTH_JSON，30 秒窗口），uni_sauth 阶段据捕获
+改写；无捕获时安卓官服只改 platform=ios→ad。等待扫码不自动确认是
+官服模式的原版预期行为，不是武装失败；面板自检桥状态会显示官服原因。
+
+| 渠道/机制 | 原版机制 | 自研原实现差异 | 1.4.0 对齐结果 |
+|---|---|---|---|
+| iOS 官服 | 桥禁用、透传；真扫网易码但残留第三方 login_channel 时 stale 修复并重签名；exchange 只记 channel 不捕获 sauth | 纯透传，无 stale 修复 | 补 stale 修复（只改三渠道字段）、清捕获 sauth 后透传 |
+| 安卓官服 | 桥禁用靠真扫码；真扫第三方用捕获 SAUTH 构造会话（skip 表、extraReq/extraSeed 分流、is_unisdk_guest 只进 extraReq、escapeSlash 非华为/荣耀、strict 仅华为、base64 session 解包）；普通只改 platform；response 只回填 SAUTH_JSON 且 sdkuid 须一致、seed 删 hostid/sdklog 不加 sdk_udid | 与渠道走同一全量回填；无真扫捕获 | 全量对齐；official response 只回填 SAUTH_JSON |
+| exchange/记住扫码 | 真实响应捕获 lastQrChannel/lastQrSauth（柔性解码）；qrRemember 开时真实响应回填 ext_info 与 pc_ext_info 的 is_remember；桥假用户 ext_info 恒 {} | 相反：真实不回填、假桥回填；无捕获 | 对齐原版 |
+| MPay create_login | 所有游戏改 cv | 只认 ma75，gameId 缺失不改 | gameId 为空仍改 cv，显式非 ma75 透传 |
+| users 本地应答 | token 只认 body | path/query/body 任一含 token 都命中 | 收窄为原版 |
+| plan | 按游戏分键、校验 gameId 与绝对时间差 30 秒 | 非 ma75 清 plan、任意游戏消费、只查超时 | 对齐；非 ma75 不动 plan |
+| 华为 | DimensionalCode 二维码/网页、async 轮询、XML loginByQrCode、silent_token、getGameAuthSign；uni huawei/6.1.0.301/strict | 主链已真机跑通 | 不动主链，回归保护；tested 标记改已测；XML 标签支持属性 |
+| 荣耀 | 站点三元组、XML、silent_token 变换、aggregate/login、configLogin；errorCode 非 undefined/null/"0" 才拒绝 | errorCode:null 当错误；session 存前端 | 修 null 判断；session 服务端化（pendingLogin，不回传面板）；XML 属性 |
+| vivo | 官方登录页、回调、小号；账号 id 由主 openId 派生，subOpenId 只是 cred 字段；回调重试只增删 _vretry | uid 以 subOpenId 为键产生重复；重试重编码查询串；回调后轮询等不到 done | uid 改主 openId+存量合并迁移；重试只动 _vretry；回调 done 标记+成功页自动回控制台 |
+| B站 | 签名二维码轮询、auto.login 续期；HTTP 不跟随重定向/不自动 cookie | auto.login 跟随重定向；二维码 id 编码不严格 | autoRedirect/autoCookie 关；strict 编码；cred.updatedAt |
+| 4399 | OAuth 回调、双路续期；重登缺 token 保留同 uid 旧值 | 缺 token 填空串整包覆盖；回调停在官方页、轮询等不到 done | 保留旧 access/refresh；done 标记+成功页回控制台；不跟随重定向 |
+| 九游 | RSA/AES 信封、短信、214 多账号、refreshLogin；si.apply 失败带空 si 继续；发短信失败且已有 si 重置重试 | si 失败硬拦截；手机号硬编码大陆号；214 label 拼法不同；RSA ver/公钥非原子 | si 降级继续；countryCode 透传放宽号码；label 对齐；ver>0 原子替换 |
+| 233乐园 | onlyId 派生密钥、AES-ECB、滑块、短信双 Token、SSO 聚合；解密失败回退明文、SSO 只明文、Ed 大小写不敏感；renew 须响应带新 accessToken；过期缺失不预续期；prepare 有 combineToken 即尝试 | 无明文回退；renew 用旧 token 假成功；prepare 门槛过严；points 格式 | 全部对齐；points {"x":12.0,"y":5.0} 形态 |
+| 应用宝微信/QQ | 微信 wx_scan_code_login 签名、qrconnect 长轮询、rtk 续期；QQ ptqrshow/ptqrlogin、QQCodeLogin HMAC、graph get_user_info 验 ret；ptuiCB 解 JS 转义 | verify 假阳性；ptuiCB 不解 \x/\u 转义；微信/QQ 共用 id 可能碰撞；跟随链差异 | QQ/微信 liveVerified 真实判定；转义解码+单双引号；id 带 entry 并迁移；connect 提前 break、HTTP 异常兜底、表单只认 authorize |
+| 凭证检测 verify | 要求真实续期成功 | prepare 缓存兜底也判 valid | 缓存兜底判 expired、网络判 network_error |
+| 面板轮询 | pendingQr 存服务端、递归 setTimeout+防重入 | setInterval 无防重入、瞬时错误即停、session 存前端刷新即丢 | 链式 setTimeout 防重入、网络错误继续轮询；非华为 session 服务端化只回 pending 桩 |
+| uni_sauth 细节 | Content-Length 仅原有才更新；sdk_ext_info 只处理字符串；无 sdkVersion 删键；prepare 抛错透传 | 恒写 Content-Length；对象形态也改；保留旧 sdk_version；同步抛错挂起 | 全部对齐；prepare try/catch+once 保护 |
+| 状态保存 | 整包覆盖+独立槽 | 合并式保存（自研改进） | 保留合并式；诊断不回填主状态；settings/pendingLogin 纳入渠道级合并 |
+
+无真机账号渠道（荣耀/vivo/B站/4399/九游/233/应用宝）仍标未实测；
+华为秒登 1.3.0 已真机跑通，1.4.0 做回归保护未改其主链。
+
+## 15. 覆写规则对照（1.4.0）
+
+| 项 | 原版 Loon | 移植版 Stash | 自研版 | 对齐 |
+|---|---|---|---|---|
+| 规则数 | 17 | 17 | 12 | 缺 OPPO 3+快手 2：不在自研渠道范围，有意排除，desc 明示；只补规则不补 handler 等于扩大 MITM 面，不做 |
+| timeout/max-size/interval | 20/无/无 | 20/16777216/86400 | 同移植版 | 一致 |
+| 规则 name / per-rule script | — | provider 名 | sky-multi-channel-login、无 script: 字段 | 符合 Stash 要求 |
+| 正则范围 | 前缀匹配 | 前缀匹配 | 前缀匹配+脚本内精确分发 | 面板入口补 query 支持 (?:[/?].*)?$；不扩大拦截面 |
+| require-body | create_login request 不需 body | 全 true | create_login request 改 false | 对齐原版 |
+| MITM/force-http-engine | 10 域名 | 11（含自定义入口） | 6 | 差 heytap 四域名+open.kuaishou.com，与排除渠道对应 |
+| 脚本内分发 | 面板/uni_sauth/MPay/回调 | 同 | 同顺序，回调改精确路径匹配 | 对齐 |
+
+tests 含规则覆盖检查：12 条规则、name 全为 provider 名、无 per-rule
+script:、MITM 6 域名不含 heytap/kuaishou、版本 1.4.0。
+
+## 16. 与原版关系与再分发（GPL-3.0）
+
+本项目学习原版 Naptila/netease-android（渠道登录实现参考
+KKeygen/idv-login）的实现机制后用自己的代码表达。原版为 GPL-3.0、
+完全免费、禁止闭源倒卖：任何使用或修改其代码的衍生作品在分发时须
+保留原始版权与协议声明，并同样以 GPL-3.0 完整开源对应源码。作者建议
+自行 Fork 托管、核对 diff 后同步，勿用来源不明的二次修改版。
+本仓库根目录附 GPL-3.0 LICENSE 全文；分发本项目（含二次改版）时须
+遵守上述义务：保留版权与协议声明、GPL-3.0 开源对应源码、禁止闭源倒卖。
+来源致谢：Naptila/netease-android、KKeygen/idv-login。
+
+## 17. 主屏幕 Web App（1.4.0）
+
+纯网页版，不做 TestFlight/IPA。面板含 apple-mobile-web-app-capable、
+apple-mobile-web-app-title=Sky Multi-Channel Login、theme-color 黑色、
+viewport-fit=cover 与安全区 padding、内嵌 PNG 图标（data URI）。
+Safari 打开控制台后分享 → 添加到主屏幕，即可全屏打开；前提仍是
+Stash 开启且覆写启用，关 Stash 时图标打开的是普通网页，不要填账号。
+
+## 18. 三平台分发（Stash / Loon / Shadowrocket，1.4.0）
+
+一份脚本三平台共用（`sky-multi-channel-login.js`），核心登录逻辑不分叉，
+差异收敛在脚本头部平台适配层：
+
+| 项 | Stash | Loon | Shadowrocket（小火箭） |
+|---|---|---|---|
+| 分发文件 | `.stoverride` | `.plugin` | `.sgmodule` |
+| 规则 | 12 条 script 规则 | 12 条 http-request/http-response，与覆写一一对应 | 12 条命名规则，与覆写一一对应 |
+| MITM 域名 | 6（+force-http-engine 6） | 6 | 6（`%APPEND%`） |
+| 平台识别 | 无 argument，默认 stash | 规则 `argument="platform=loon"`，`$loon` 全局兜底 | 规则 `argument=platform=shadowrocket` |
+| `$httpClient` timeout | 秒 | **毫秒**（适配层 ×1000） | 秒 |
+| 阶段判定 | `$script.type` | `$script` 无 type，回退「有 `$response` 即 response」 | 同 Loon |
+| 本地应答 | request/response 均可 | request 用 `{response:{...}}`，response 须 `{status,headers,body}` | 同 Loon，且需显式 Content-Length（适配层统一补） |
+| 脚本自请求防重入 | 旁路头 `X-Sky-Login-Bypass`（访问 MITM 域名时带，入口放行） | 同左 | 同左 |
+| 凭证存储 | Stash 持久化 | Loon 持久化 | 小火箭持久化（三平台独立、不互通） |
+
+插件/模块里脚本地址为占位 `__SCRIPT_URL__`，发布时替换为托管后的
+脚本 URL（与 Stash 覆写 script-providers 同一地址即可）。三平台只启用
+一个，同时开会重复拦截；换平台需在新平台重新登录各渠道账号。
+Loon 需开 MITM、脚本、重写开关并生成证书在 iOS 完全信任；小火箭需在
+配置里开 HTTPS 解密、生成证书并完全信任。tests 含两平台 mock：
+面板应答形态与 Content-Length、面板 JS 解析、状态平台标识、华为
+create_login 武装 → query 伪造确认、timeout 单位、旁路放行、规则与
+覆写一一对应。两平台均未真机验证，待真机项：面板打开、华为登录与
+秒登、证书信任后 MITM 是否生效。
+
+## 19. ProxyPin 端（1.5.0）
+
+ProxyPin 脚本 API 与三平台不同源：`onRequest(context, request)` /
+`onResponse(context, request, response)` 返回修改后的对象，请求阶段
+不能本地应答（返回 null 为中断请求）；无 `$persistentStore` /
+`$httpClient` / `$done`，有 `fetch`、Dart 风格 `File`、
+`getApplicationSupportDirectory()` 与跨请求共享的 `context.session`。
+同一份脚本加适配层，核心登录逻辑不分叉：
+
+| 项 | ProxyPin 适配 |
+|---|---|
+| 分发文件 | `sky-multi-channel-login.proxypin.json`：单条规则 `{enabled,name,url,remoteUrl,script}`，内嵌完整脚本 |
+| 规则 | 1 条 URL regex 覆盖面板（mgbsdk 退路路径）、uni_sauth、MPay login_methods/config/create_login/query/users、4399/vivo 回调；不含 OPPO/快手 |
+| 平台识别 | 无 `$persistentStore` 且有 `File` + `getApplicationSupportDirectory` |
+| 存储 | `context.session` 同步缓存垫 `$persistentStore`，应用支持目录 `sky_multi_channel_login_store.json` 落盘（调用前加载、调用后回写） |
+| HTTP | `fetch` 垫 `$httpClient` 回调形态；旁路头不外发；`auto-redirect:false` 映射 `redirect:"manual"` |
+| 本地应答 | 请求阶段暂存结果、请求体中和为 `{}` 放行真实上游，响应阶段整体替换（面板/API/users） |
+| 控制台入口 | 须用 `https://mgbsdk.matrix.netease.com/sky-multi-channel-login`；自定义域名无真实上游，ProxyPin 下不可用 |
+| 并发 | 核心调用串行排队，避免共用 `$request/$done` 全局串扰 |
+| 凭证存储 | ProxyPin 沙盒文件明文 JSON，四平台独立、不互通 |
+
+安全注意（原版 README 同款警告）：ProxyPin 默认根证书与私钥全网共享
+且已公开，安装前必须先「重新生成根证书」再安装信任，严禁直接信任
+默认证书；`.json` 可内联完整脚本，不要导入来源不明的转发文件。
+tests 含 ProxyPin mock：onRequest/onResponse 注册、面板本地应答替换、
+状态平台标识、文件落盘、华为 create_login 武装 → query 伪造确认、
+配置规则覆盖。尚未真机验证，待真机项：证书重新生成与信任、面板打开、
+华为登录与秒登、重启 ProxyPin 后凭证是否保留。
+
+### 19.1 四平台统一入口 github.io（1.5.1）
+
+`sky-multi-channel-login.com` 未注册无上游，ProxyPin 无法本地应答。
+改用 GitHub Pages 占位页作真实上游：公开仓库
+`AXING817/sky-multi-channel-login` 只放占位 `index.html`（不含脚本源码，
+遵守代码不公开），统一入口
+`https://axing817.github.io/sky-multi-channel-login/`。
+四平台面板规则与 MITM 均增加 `axing817.github.io`（MITM 6→7 域名），
+面板路径仍为 `/sky-multi-channel-login` 前缀剥离；ProxyPin 规则 regex
+增加该面板路径，本地应答暂存替换机制不变，API 请求体发往 GitHub 前
+已中和为 `{}`。原 `.com` 入口（Stash/Loon/小火箭）与 mgbsdk 退路保留。
+注意 github.io 国内偶尔慢或不可达，此时 ProxyPin 用 mgbsdk 退路入口。

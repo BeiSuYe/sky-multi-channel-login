@@ -1,0 +1,112 @@
+name: Sky Multi-Channel Login
+desc: 光·遇全渠道登入器（自研版）：iOS 官服 / 安卓官服 / 华为 / 荣耀 / vivo / B站 / 4399 / 九游 / 233乐园 / 应用宝。控制台入口 https://axing817.github.io/sky-multi-channel-login/（四平台统一，需 Stash 开启；另有 https://sky-multi-channel-login.com 与退路入口 https://mgbsdk.matrix.netease.com/sky-multi-channel-login）。OPPO/快手不在自研渠道范围内，故无对应规则与 MITM 域名（有意排除，不扩大拦截面）
+version: 1.6.2
+openUrl: https://axing817.github.io/sky-multi-channel-login/
+
+script-providers:
+  sky-multi-channel-login:
+    url: https://axing817.github.io/sky-multi-channel-login/sky-multi-channel-login.js
+    interval: 21600
+
+http:
+  mitm:
+    - sky-multi-channel-login.com
+    - mgbsdk.matrix.netease.com
+    - axing817.github.io
+    - mgb-g37.unisdk.netease.com
+    - service.mkey.163.com
+    - m.4399api.com
+    - joint.vivo.com.cn
+  force-http-engine:
+    - sky-multi-channel-login.com
+    - mgbsdk.matrix.netease.com
+    - axing817.github.io
+    - mgb-g37.unisdk.netease.com
+    - service.mkey.163.com
+    - m.4399api.com
+    - joint.vivo.com.cn
+  script:
+    # 控制台面板与 API（自定义域名）
+    - match: ^https://sky-multi-channel-login\.com(?:[/?].*)?$
+      name: sky-multi-channel-login
+      type: request
+      require-body: true
+      timeout: 20
+      max-size: 16777216
+    # 控制台退路入口
+    - match: ^https://(mgbsdk\.matrix\.netease\.com|axing817\.github\.io)/(sky-multi-channel-login|netease-panel)(?:/?(?:\?.*)?|/api/.*)?$
+      name: sky-multi-channel-login
+      type: request
+      require-body: true
+      timeout: 20
+      max-size: 16777216
+    # uni_sauth 鉴权改写（request，脚本内校验 gameid=ma75）
+    - match: ^https://(mgbsdk\.matrix\.netease\.com|mgb-[a-z0-9_]+\.unisdk\.netease\.com)/[a-z0-9_]+/sdk/uni_sauth
+      name: sky-multi-channel-login
+      type: request
+      require-body: true
+      timeout: 20
+      max-size: 16777216
+    # uni_sauth 登录态回填（response）
+    - match: ^https://(mgbsdk\.matrix\.netease\.com|mgb-[a-z0-9_]+\.unisdk\.netease\.com)/[a-z0-9_]+/sdk/uni_sauth
+      name: sky-multi-channel-login
+      type: response
+      require-body: true
+      timeout: 20
+      max-size: 16777216
+    # MPay 登录方式/配置（注入扫码入口与开关）
+    - match: ^https://service\.mkey\.163\.com/mpay/games/[^/]+/(login_methods|config)
+      name: sky-multi-channel-login
+      type: response
+      require-body: true
+      timeout: 20
+      max-size: 16777216
+    # MPay 创建二维码（request 改 cv）
+    - match: ^https://service\.mkey\.163\.com/mpay/api/qrcode/create_login
+      name: sky-multi-channel-login
+      type: request
+      require-body: false
+      timeout: 20
+      max-size: 16777216
+    # MPay 创建二维码/状态查询（response 武装与伪造确认）
+    - match: ^https://service\.mkey\.163\.com/mpay/api/qrcode/(create_login|query)
+      name: sky-multi-channel-login
+      type: response
+      require-body: true
+      timeout: 20
+      max-size: 16777216
+    # MPay 扫码换 token（request 记录桥 code）
+    - match: ^https://service\.mkey\.163\.com/mpay/api/users/login/qrcode/exchange_token
+      name: sky-multi-channel-login
+      type: request
+      require-body: true
+      timeout: 20
+      max-size: 16777216
+    # MPay 扫码换 token（response 下发桥接账号）
+    - match: ^https://service\.mkey\.163\.com/mpay/api/users/login/qrcode/exchange_token
+      name: sky-multi-channel-login
+      type: response
+      require-body: true
+      timeout: 20
+      max-size: 16777216
+    # MPay 用户接口（request 本地应答，排除 exchange_token）
+    - match: ^https://service\.mkey\.163\.com/mpay/api/users/(?!login/qrcode/exchange_token(?:[?]|$))
+      name: sky-multi-channel-login
+      type: request
+      require-body: true
+      timeout: 20
+      max-size: 16777216
+    # 4399 OAuth 回调捕获
+    - match: ^https://m\.4399api\.com/openapi/oauth-callback\.html
+      name: sky-multi-channel-login
+      type: response
+      require-body: true
+      timeout: 20
+      max-size: 16777216
+    # vivo 小号登录回调捕获
+    - match: ^https://joint\.vivo\.com\.cn/game-subaccount-login
+      name: sky-multi-channel-login
+      type: response
+      require-body: true
+      timeout: 20
+      max-size: 16777216
