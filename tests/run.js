@@ -367,6 +367,10 @@ function m233SeedStore(extra) {
       html.indexOf('class="diagdetails"') >= 0 &&
       html.indexOf("uuid 武装") >= 0 && html.indexOf("query 确认") >= 0 &&
       html.indexOf("uni_sauth 签名") >= 0);
+    check("网页打开方式照原版：vivo/4399 同页、华为荣耀新标签、QQ scheme 同页",
+      html.indexOf("else if(r.url){showLogin(") >= 0 &&
+      html.indexOf("点下方按钮在官方页面登录，完成后自动回到本页") >= 0 &&
+      html.indexOf('(r.url.indexOf("http")===0?" target=\\"_blank\\"":"")') >= 0);
     check("添加账号按钮与登录入口文案",
       html.indexOf("+ 添加账号") >= 0 && html.indexOf("微信扫码") >= 0 &&
       html.indexOf("QQ扫码") >= 0 && html.indexOf("发验证码") >= 0);
@@ -751,14 +755,13 @@ function m233SeedStore(extra) {
   {
     const http = (url, method, req) => {
       if (url.includes("openmobile.qq.com/oauth2.0/m_authorize")) return {
-        status: 302, body: "",
-        headers: { Location: "https://xui.ptlogin2.qq.com/cgi-bin/xlogin?appid=716027609&pt_3rd_aid=1109425751",
-          "Set-Cookie": "m=1; Path=/" } };
+        status: 200, headers: { "Set-Cookie": "m=1; Path=/" },
+        body: "var src = 'https\\x3A\\x2F\\x2Fxui.ptlogin2.qq.com\\x2Fcgi-bin\\x2Fxlogin\\x3Fappid\\x3D716027609\\x26pt_3rd_aid\\x3D1109425751';" };
       if (url.includes("xui.ptlogin2.qq.com")) return { status: 200, headers: {},
         body: "ptui_version=encodeURIComponent(\"22081214\")" };
       if (url.includes("ssl.ptlogin2.qq.com/ptqrshow")) return { status: 200,
         headers: { "Set-Cookie": "qrsig=qq-sig; Path=/" },
-        body: "ptui_qrcode_CB({qrcode:\"https://example.invalid/qq-qr\"})" };
+        body: 'ptui_qrcode_CB({"em":"","qrcode":"https://example.invalid/qq-qr"})' };
       if (url.includes("ssl.ptlogin2.qq.com/ptqrlogin")) return { status: 200, headers: {},
         body: "ptuiCB('0','0','https://example.invalid/jump','','登录成功','QQ昵称')" };
       if (url === "https://example.invalid/jump") return { status: 302, body: "",
@@ -778,15 +781,36 @@ function m233SeedStore(extra) {
     };
     const started = await panelApi("/api/login/start",
       { channel: "myapp", entry: "qq" }, { http });
-    check("QQ start 返回二维码与一键授权", started.payload.ok &&
+    check("QQ start 返回二维码与一键授权（var src JS 转义已解）", started.payload.ok &&
       started.payload.qrText === "https://example.invalid/qq-qr" &&
-      started.payload.url.startsWith("wtloginmqq3://"));
+      started.payload.url === "wtloginmqq3://ptlogin/qlogin?qrcode=" +
+        encodeURIComponent("https://example.invalid/qq-qr") &&
+      JSON.parse(started.store.sky_multi_channel_login)
+        .pendingLogin.myapp.xloginUrl ===
+        "https://xui.ptlogin2.qq.com/cgi-bin/xlogin?appid=716027609&pt_3rd_aid=1109425751");
     const polled = await panelApi("/api/login/poll",
       { channel: "myapp", session: started.payload.session },
       { http, store: started.store });
     const saved = JSON.parse(polled.store.sky_multi_channel_login).accounts.myapp[0];
     check("QQ poll 保存账号与 pf/pfkey", polled.payload.status === "done" &&
       saved.cred.openid === "qq-open" && saved.cred.pfkey === "qq-pfkey");
+  }
+  // 应用宝 QQ 失败分支：ptqrshow 无 qrsig 时错误细化
+  {
+    const http = (url) => {
+      if (url.includes("openmobile.qq.com/oauth2.0/m_authorize")) return {
+        status: 200, headers: {},
+        body: "var src = 'https\\x3A\\x2F\\x2Fxui.ptlogin2.qq.com\\x2Fcgi-bin\\x2Fxlogin\\x3Fappid\\x3D716027609';" };
+      if (url.includes("xui.ptlogin2.qq.com")) return { status: 200, headers: {}, body: "" };
+      if (url.includes("ssl.ptlogin2.qq.com/ptqrshow")) return { status: 200, headers: {},
+        body: 'ptui_qrcode_CB({"em":"系统繁忙","qrcode":"https://example.invalid/qq-qr"})' };
+      return jsonRes({});
+    };
+    const started = await panelApi("/api/login/start",
+      { channel: "myapp", entry: "qq" }, { http });
+    check("QQ 无 qrsig 错误细化含原因与 HTTP",
+      !started.payload.ok && started.payload.error.includes("未拿到 qrsig") &&
+      started.payload.error.includes("HTTP 200"));
   }
   // 九游
   {
@@ -1658,9 +1682,9 @@ function m233SeedStore(extra) {
       matches.length === 11 &&
       names.filter(n => n === "sky-multi-channel-login").length >= 11 &&
       !/^\s{6}script:/m.test(ov));
-    check("覆写版本 1.6.9、同域脚本地址带 ?v=1.6.9-20261228a 防缓存、interval 3600 与面板 query 入口",
+    check("覆写版本 1.6.9、同域脚本地址带 ?v=1.6.9-20261228b 防缓存、interval 3600 与面板 query 入口",
       ov.includes("version: 1.6.9") &&
-      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.6.9-20261228a") &&
+      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.6.9-20261228b") &&
       !ov.includes("raw.githubusercontent") &&
       ov.includes("interval: 3600") && !ov.includes("interval: 21600") &&
       !ov.includes("muse.ai") && ov.includes("(?:/?(?:\\?.*)?|/api/.*)?$") &&
@@ -1691,18 +1715,18 @@ function m233SeedStore(extra) {
       !re.test("https://sky-multi-channel-login.com/") &&
       !re.test("https://sky-multi-channel-login.com/api/status") &&
       !re.test(base + "/sky-multi-channel-login.js") &&
-      !re.test(base + "/sky-multi-channel-login.js?v=1.6.9-20261228a") &&
+      !re.test(base + "/sky-multi-channel-login.js?v=1.6.9-20261228b") &&
       !re.test(base + "/sky-multi-channel-login.stoverride") &&
       !re.test(base + "/sky-multi-channel-login.plugin") &&
       !re.test(base + "/sky-multi-channel-login.sgmodule") &&
       !re.test(base + "/README.md") && !re.test(base + "/index.html"));
     // 脚本内判定双保险：旧规则误送静态文件进来也直接放行
     const dl = await runScenario({ request: {
-      url: base + "/sky-multi-channel-login.js?v=1.6.9-20261228a", method: "GET", headers: {} } });
+      url: base + "/sky-multi-channel-login.js?v=1.6.9-20261228b", method: "GET", headers: {} } });
     check("同域带 ?v= 脚本下载请求脚本内放行",
       Object.keys(dl.result).length === 0);
-    check("带 ?v=1.6.9-20261228a 脚本地址面板正则与 isPanelRequest 均不拦截",
-      !re.test(base + "/sky-multi-channel-login.js?v=1.6.9-20261228a") &&
+    check("带 ?v=1.6.9-20261228b 脚本地址面板正则与 isPanelRequest 均不拦截",
+      !re.test(base + "/sky-multi-channel-login.js?v=1.6.9-20261228b") &&
       Object.keys(dl.result).length === 0 &&
       SCRIPT.includes('var VERSION = "1.6.9"') &&
       !SCRIPT.includes("axing" + "817") && !SCRIPT.includes("AXING" + "817"));
@@ -1794,16 +1818,16 @@ function m233SeedStore(extra) {
     const ovMatches = [...ov2.matchAll(/- match: (.+)/g)].map(m => m[1].trim());
     const pluginRules = plugin.split("\n").filter(l => l.startsWith("http-"));
     const srRules = sgmod.split("\n").filter(l => l.startsWith("sky-"));
-    check("Loon 插件 11 条规则与覆写对应、script-path 全带 ?v=1.6.9-20261228a",
+    check("Loon 插件 11 条规则与覆写对应、script-path 全带 ?v=1.6.9-20261228b",
       pluginRules.length === 11 &&
       ovMatches.every(pat => plugin.includes(pat.replace(/\//g, "\\/"))) &&
       plugin.includes('argument="platform=loon"') &&
-      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.6\.9-20261228a/g) || []).length === 11 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
-    check("小火箭模块 11 条规则与覆写对应、script-path 全带 ?v=1.6.9-20261228a",
+      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.6\.9-20261228b/g) || []).length === 11 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
+    check("小火箭模块 11 条规则与覆写对应、script-path 全带 ?v=1.6.9-20261228b",
       srRules.length === 11 &&
       ovMatches.every(pat => sgmod.includes("pattern=" + pat + ",")) &&
       sgmod.includes("argument=platform=shadowrocket") &&
-      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.6\.9-20261228a/g) || []).length === 11 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
+      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.6\.9-20261228b/g) || []).length === 11 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
     const hosts6 = [
       "mgbsdk.matrix.netease.com", "beisuye.github.io",
       "mgb-g37.unisdk.netease.com",
