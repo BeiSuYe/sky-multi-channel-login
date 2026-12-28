@@ -2,7 +2,7 @@
 
 > 光遇全渠道登入器（自研净室重写版）规格书
 > 版本：v0.1（2026-12-28）
-> 形态：Stash 覆写（.stoverride）+ 单个 JS 脚本，控制台入口 https://sky-multi-channel-login.com
+> 形态：Stash 覆写（.stoverride）+ 单个 JS 脚本，控制台唯一入口 https://axing817.github.io/sky-multi-channel-login/
 
 ## 0. 文档定位与净室原则
 
@@ -105,7 +105,7 @@ iOS 版《光·遇》客户端内置网易 UniSDK 登录组件。登录时客户
 
 两份列表保持一致，只列必需域名，不做全局解密：
 
-- `sky-multi-channel-login.com`（控制台自定义域名；仅 Stash 开启时是控制台，关闭后是普通网页，不得在其中填账号）
+- `axing817.github.io`（控制台唯一入口；仅代理开启时是控制台，关闭后是 GitHub Pages 占位页，不得在其中填账号）
 - `mgbsdk.matrix.netease.com`、`mgb-g37.unisdk.netease.com`（网易 UniSDK 鉴权；`mgb-*` 子域按游戏分配，光遇实际命中的子域待真机验证，现版列的是 g37）
 - `service.mkey.163.com`（网易 MPay 扫码登录）
 - `m.4399api.com`（4399 回调捕获）
@@ -113,7 +113,7 @@ iOS 版《光·遇》客户端内置网易 UniSDK 登录组件。登录时客户
 
 渠道官方接口（华为、B站、九游、233、腾讯等）**不在** MITM 列表内：由脚本用 `$httpClient` 直连，不拦截、不解密用户与这些服务的正常流量。
 
-退路入口保留：`https://mgbsdk.matrix.netease.com/sky-multi-channel-login` 与旧路径 `/netease-panel`，自定义域名异常时可用。注意 `.local` 后缀域名在 iOS 上被当本地网络域名处理、请求不走代理拦截，已实测白屏，不要再用。
+1.6.8 起退路入口已删除：mgbsdk 面板路径、旧路径 `/netease-panel` 与 `.com` 入口均不再匹配面板，mgbsdk 域名只作游戏登录拦截。注意 `.local` 后缀域名在 iOS 上被当本地网络域名处理、请求不走代理拦截，已实测白屏，不要再用。
 
 ### 3.3 脚本托管与更新
 
@@ -610,7 +610,7 @@ Stash 开启且覆写启用，关 Stash 时图标打开的是普通网页，不�
 | 项 | Stash | Loon | Shadowrocket（小火箭） |
 |---|---|---|---|
 | 分发文件 | `.stoverride` | `.plugin` | `.sgmodule` |
-| 规则 | 12 条 script 规则 | 12 条 http-request/http-response，与覆写一一对应 | 12 条命名规则，与覆写一一对应 |
+| 规则 | 11 条 script 规则（1.6.8 删退路面板规则） | 11 条 http-request/http-response，与覆写一一对应 | 11 条命名规则，与覆写一一对应 |
 | MITM 域名 | 6（+force-http-engine 6） | 6 | 6（`%APPEND%`） |
 | 平台识别 | 无 argument，默认 stash | 规则 `argument="platform=loon"`，`$loon` 全局兜底 | 规则 `argument=platform=shadowrocket` |
 | `$httpClient` timeout | 秒 | **毫秒**（适配层 ×1000） | 秒 |
@@ -641,7 +641,7 @@ ProxyPin 脚本 API 与三平台不同源：`onRequest(context, request)` /
 | 项 | ProxyPin 适配 |
 |---|---|
 | 分发文件 | `sky-multi-channel-login.proxypin.json`：单条规则 `{enabled,name,url,remoteUrl,script}`，内嵌完整脚本 |
-| 规则 | 1 条 URL regex 覆盖面板（mgbsdk 退路路径）、uni_sauth、MPay login_methods/config/create_login/query/users、4399/vivo 回调；不含 OPPO/快手 |
+| 规则 | 1 条 URL regex 覆盖面板（github.io 唯一入口）、uni_sauth、MPay login_methods/config/create_login/query/users、4399/vivo 回调；不含 OPPO/快手 |
 | 平台识别 | 无 `$persistentStore` 且有 `File` + `getApplicationSupportDirectory` |
 | 存储 | `context.session` 同步缓存垫 `$persistentStore`，应用支持目录 `sky_multi_channel_login_store.json` 落盘（调用前加载、调用后回写） |
 | HTTP | `fetch` 垫 `$httpClient` 回调形态；旁路头不外发；`auto-redirect:false` 映射 `redirect:"manual"` |
@@ -668,5 +668,4 @@ tests 含 ProxyPin mock：onRequest/onResponse 注册、面板本地应答替换
 四平台面板规则与 MITM 均增加 `axing817.github.io`（MITM 6→7 域名），
 面板路径仍为 `/sky-multi-channel-login` 前缀剥离；ProxyPin 规则 regex
 增加该面板路径，本地应答暂存替换机制不变，API 请求体发往 GitHub 前
-已中和为 `{}`。原 `.com` 入口（Stash/Loon/小火箭）与 mgbsdk 退路保留。
-注意 github.io 国内偶尔慢或不可达，此时 ProxyPin 用 mgbsdk 退路入口。
+已中和为 `{}`。（1.6.8 起 `.com` 入口与 mgbsdk 退路入口已删除，面板只保留 github.io 唯一入口，三平台 MITM 7→6 域名、规则 12→11 条。）

@@ -1,8 +1,8 @@
 /*
  * Sky Multi-Channel Login — 光遇全渠道登入器（自研净室重写版）
  * 形态：Stash / Loon / Shadowrocket / ProxyPin 四平台共用单文件脚本（平台适配层见下）。
- * 控制台入口 https://sky-multi-channel-login.com（四平台统一入口
- * https://axing817.github.io/sky-multi-channel-login/，GitHub Pages 同域托管面板与更新文件）
+ * 控制台入口 https://axing817.github.io/sky-multi-channel-login/
+ * （唯一入口，GitHub Pages 同域托管面板与更新文件）
  * 只做《光·遇》(ma75)：iOS 官服 / 安卓官服 / 华为 / 荣耀 / vivo / B站 /
  * 4399 / 九游 UC / 233乐园 / 应用宝(微信/QQ)。
  * 机制依据 SPEC.md 记录的协议事实自行实现；未真机验证的细节在代码中标注 TODO。
@@ -11,7 +11,7 @@
  */
 "use strict";
 
-var VERSION = "1.6.7";
+var VERSION = "1.6.8";
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
@@ -19,11 +19,8 @@ var STORE_KEY = "sky_multi_channel_login";
 var PLAN_KEY = "sky_multi_channel_login_plan_" + GAME_ID;
 var DIAG_KEY = "sky_multi_channel_login_diag";
 var EXCH_KEY = "sky_multi_channel_login_bridge_exch";
-var PANEL_HOSTS = ["sky-multi-channel-login.com", "mgbsdk.matrix.netease.com",
-  "axing817.github.io"];
-var PANEL_PATHS = ["/sky-multi-channel-login", "/netease-panel"];
-var MITM_HOSTS = ["sky-multi-channel-login.com", "mgbsdk.matrix.netease.com",
-  "axing817.github.io",
+var PANEL_PATHS = ["/sky-multi-channel-login"];
+var MITM_HOSTS = ["mgbsdk.matrix.netease.com", "axing817.github.io",
   "mgb-g37.unisdk.netease.com", "service.mkey.163.com", "m.4399api.com",
   "joint.vivo.com.cn"];
 
@@ -6416,12 +6413,12 @@ function handleChannelCallback(channelId, req, resp) {
           { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
           "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">" +
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">" +
-            "<meta http-equiv=\"refresh\" content=\"1.2;url=https://sky-multi-channel-login.com\">" +
+            "<meta http-equiv=\"refresh\" content=\"1.2;url=https://axing817.github.io/sky-multi-channel-login/\">" +
             "<title>登录成功</title></head>" +
             "<body style=\"background:#000;color:#f5f5f5;font-family:-apple-system,sans-serif;padding:24px\">" +
             "<h2>" + htmlEscape(adapter.name) + " 登录成功</h2>" +
             "<p style=\"color:#8a8a8a\">账号已保存，正在回控制台…</p>" +
-            "<p><a style=\"color:#22c55e\" href=\"https://sky-multi-channel-login.com\">打开控制台</a></p>" +
+            "<p><a style=\"color:#22c55e\" href=\"https://axing817.github.io/sky-multi-channel-login/\">打开控制台</a></p>" +
             "</body></html>");
         return;
       }
@@ -6458,7 +6455,7 @@ function handleChannelCallback(channelId, req, resp) {
             "<body style=\"background:#000;color:#f5f5f5;font-family:-apple-system,sans-serif;padding:24px\">" +
             "<h2>vivo 登录未确认</h2><p style=\"color:#8a8a8a\">" +
             htmlEscape(err.detail || "小号列表获取失败") +
-            "</p><p><a style=\"color:#22c55e\" href=\"https://sky-multi-channel-login.com\">回控制台重试</a></p>" +
+            "</p><p><a style=\"color:#22c55e\" href=\"https://axing817.github.io/sky-multi-channel-login/\">回控制台重试</a></p>" +
             "</body></html>");
         return;
       }
@@ -6477,8 +6474,8 @@ function handleChannelCallback(channelId, req, resp) {
      每次调用前加载、调用后回写，凭证只存本机 ProxyPin 沙盒；
    - HTTP：fetch 垫成 $httpClient 回调形态（旁路头不外发）；
    - 本地应答（面板/API/users）：请求阶段暂存结果并把请求体中和为 {}，
-     放行到真实上游（面板入口须用 mgbsdk 退路域名，自定义域名无真实
-     上游），响应阶段再整体替换为暂存的本地响应；
+     放行到真实上游（面板入口为 github.io，有真实上游），
+     响应阶段再整体替换为暂存的本地响应；
    - 核心调用串行排队，避免并发请求共用 $request/$done 全局互相串扰。 */
 var PP_CACHE = null;
 var PP_DIRTY = false;
@@ -6811,20 +6808,14 @@ async function onResponse(context, request, response) {
 
 function isPanelRequest(urlInfo) {
   if (!urlInfo) return false;
-  // 面板只认根路径与 /api/ 前缀；同域静态文件（脚本/规则/README 等
-  // 更新下载）直接放行，避免自动拉取被面板规则拦截替换。
-  if (urlInfo.host === "sky-multi-channel-login.com") {
-    return urlInfo.path === "" || urlInfo.path === "/" ||
-      urlInfo.path.indexOf("/api/") === 0;
-  }
-  if (urlInfo.host === "mgbsdk.matrix.netease.com" ||
-      urlInfo.host === "axing817.github.io") {
-    return PANEL_PATHS.some(function (p) {
-      return urlInfo.path === p || urlInfo.path === p + "/" ||
-        urlInfo.path.indexOf(p + "/api/") === 0;
-    });
-  }
-  return false;
+  // 面板唯一入口 github.io，只认面板根路径与 /api/ 前缀；同域静态
+  // 文件（脚本/规则/README 等更新下载）直接放行，避免自动拉取被
+  // 面板规则拦截替换。mgbsdk 域名只作游戏登录拦截，不再是面板入口。
+  if (urlInfo.host !== "axing817.github.io") return false;
+  return PANEL_PATHS.some(function (p) {
+    return urlInfo.path === p || urlInfo.path === p + "/" ||
+      urlInfo.path.indexOf(p + "/api/") === 0;
+  });
 }
 
 function panelApiPath(urlInfo) {
