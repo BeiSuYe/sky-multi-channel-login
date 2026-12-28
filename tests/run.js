@@ -1,0 +1,1816 @@
+/* Node mock 测试：模拟 Stash 全局对象，覆盖面板、状态、官服透传/改写、
+   各渠道登录启动、uni_sauth 改写与透传兜底、响应回填、MPay 扫码桥。
+   运行：node tests/run.js */
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+const crypto = require("crypto");
+
+const SCRIPT = fs.readFileSync(
+  path.join(__dirname, "..", "sky-multi-channel-login.js"), "utf8");
+const SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu";
+
+let passed = 0, failed = 0;
+function check(name, cond, extra) {
+  if (cond) { passed++; console.log("  ok - " + name); }
+  else { failed++; console.log("  FAIL - " + name + (extra ? " :: " + extra : "")); }
+}
+
+/* 通用成功响应：字段超集，满足各适配器的 pick 逻辑（mock 层验证流程走通，
+   不代表真实接口字段已验证）。 */
+function supersetBody(url) {
+  const data = {
+    qrText: "https://example.invalid/qr", qrCode: "qr", qrcode: "qr",
+    url: "https://example.invalid/auth", authUrl: "https://example.invalid/auth",
+    sessionId: "sess-1", qrSessionId: "sess-1", ticket: "ticket-1",
+    code: "code-1", status: "confirmed", state: "state-1",
+    serviceToken: "st-1", userId: "user-1", uid: "uid-1", openId: "openid-1",
+    openid: "openid-1", nickName: "测试昵称", nickname: "测试昵称",
+    accessToken: "at-1", access_token: "at-1", access_key: "ak-1",
+    refresh_token: "rt-1", refreshToken: "rt-1", expire_in: 3600,
+    expires_in: 3600, playerId: "player-1", gameAuthSign: "sign-1",
+    rtnCode: 0, ts: 1234567890, realname: 1,
+    unionToken: { openId: "openid-1", token: "ut-1" },
+    token: "tok-1", sid: "sid-1", accountId: "acc-1",
+    uuid: "uuid-1", session_id: "sess-1", combineToken: "ct-1",
+    verificationToken: "vt-1", captchaId: "cap-1",
+    list: [{ subOpenId: "sub-1", nickName: "小号1" }],
+    subAccounts: [{ subOpenId: "sub-1", nickName: "小号1" }],
+    openToken: "ot-1", pf: "pf-1", pfkey: "pfkey-1",
+    atk: "atk-1", rtk: "rtk-1"
+  };
+  const merged = Object.assign({}, data, { data: data, code: 0, ret: 0,
+    message: "ok", msg: "ok" });
+  // B站轮询等场景需要 status 字段时由上层 handler 覆盖
+  return JSON.stringify(merged);
+}
+
+function runScenario(opts) {
+  return new Promise((resolve) => {
+    const store = opts.sharedStore || Object.assign({}, opts.store || {});
+    const httpHandler = opts.http || ((url) => ({
+      status: 200, headers: {}, body: supersetBody(url) }));
+    const sandbox = {
+      console, setTimeout, clearTimeout,
+      $persistentStore: {
+        read: (k) => (k in store ? store[k] : null),
+        write: (v, k) => { store[k] = v; }
+      },
+      $notification: { post: () => {} },
+      $httpClient: {
+        get: (req, cb) => {
+          const r = httpHandler(req.url, "GET", req);
+          cb(null, { status: r.status, headers: r.headers || {} }, r.body);
+        },
+        post: (req, cb) => {
+          const r = httpHandler(req.url, "POST", req);
+          cb(null, { status: r.status, headers: r.headers || {} }, r.body);
+        }
+      },
+      $request: opts.request,
+      $response: opts.response,
+      // 平台环境：loon 带 $argument+$loon 且 $script 无 type；
+      // shadowrocket 带 $argument；stash 带 $script.type
+      $argument: opts.platform === "loon" ? "platform=loon"
+        : opts.platform === "shadowrocket" ? "platform=shadowrocket"
+        : undefined,
+      $loon: opts.platform === "loon" ? "iPhone16,1 iOS18 Loon3.5" : undefined,
+      $script: opts.platform
+        ? { name: "sky-multi-channel-login", startTime: new Date() }
+        : { type: opts.response ? "response" : "request" },
+      $done: (result) => resolve({ result, store })
+    };
+    sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(SCRIPT, sandbox, { filename: "sky-multi-channel-login.js" });
+  });
+}
+
+function seedState(patch) {
+  const base = { version: 1, activeMode: "ios", accounts: {}, selected: {},
+    devices: {}, diag: {}, lastRewrite: null, settings: { rememberQr: true } };
+  Object.assign(base, patch || {});
+  return { sky_multi_channel_login: JSON.stringify(base) };
+}
+
+function uniSauthRequest(bodyObj, opts) {
+  opts = opts || {};
+  const body = JSON.stringify(bodyObj);
+  const ts = "1700000000", nonce = "nonce123";
+  const query = opts.query ? "?" + opts.query : "";
+  const suffix = opts.omitTsNonce ? "" : "\n" + ts + "\n" + nonce;
+  const msg = "POST" + "/ma75/sdk/uni_sauth" + query + body + suffix;
+  const sign = opts.sign ||
+    crypto.createHmac("sha256", SIGN_KEY).update(msg).digest("hex");
+  const headers = { "X-Client-Sign": sign, "Content-Type": "application/json" };
+  if (!opts.omitTsNonce) {
+    headers["X-Gas-Timestamp"] = ts;
+    headers["X-Gas-Nonce"] = nonce;
+  }
+  return {
+    url: "https://mgbsdk.matrix.netease.com/ma75/sdk/uni_sauth" + query,
+    method: "POST",
+    headers,
+    body
+  };
+}
+const baseBody = { gameid: "ma75", platform: "ios", login_channel: "netease",
+  app_channel: "app_store", source_app_channel: "app_store",
+  source_platform: "ios", sdkuid: "netease-uid", sessionid: "netease-session",
+  sdk_version: "1.0", username: "tester" };
+
+function panelRequest(path, body) {
+  return { url: "https://sky-multi-channel-login.com" + path,
+    method: "POST", headers: {}, body: JSON.stringify(body || {}) };
+}
+async function panelApi(path, body, opts) {
+  opts = opts || {};
+  const requests = [];
+  const handler = opts.http || (() => ({ status: 200, headers: {}, body: "{}" }));
+  const { result, store } = await runScenario({
+    store: opts.store,
+    request: panelRequest(path, body),
+    http: (url, method, req) => {
+      requests.push({ url, method, req });
+      return handler(url, method, req);
+    }
+  });
+  let payload = {};
+  try { payload = JSON.parse(result.response.body); } catch (e) { /* ignore */ }
+  return { payload, store, requests, result };
+}
+function jsonRes(obj, headers) {
+  return { status: 200, headers: headers || {}, body: JSON.stringify(obj) };
+}
+function formOf(req) {
+  return Object.fromEntries(new URLSearchParams(req.body || ""));
+}
+function pngB64(width, height) {
+  const b = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b, 0);
+  b.writeUInt32BE(13, 8);
+  b.write("IHDR", 12, "ascii");
+  b.writeUInt32BE(width, 16);
+  b.writeUInt32BE(height, 20);
+  return b.toString("base64");
+}
+
+/* 九游 mock 服务端：用测试 RSA 私钥解信封，再用同一 AES 密钥/IV 加密响应。 */
+const ucKeyPair = crypto.generateKeyPairSync("rsa", { modulusLength: 512 });
+const ucSpkiB64 = ucKeyPair.publicKey.export({ type: "spki", format: "der" }).toString("base64");
+function ucMock(services, seen) {
+  return (url, method, req) => {
+    const envelope = JSON.parse(req.body);
+    const aesKey = crypto.privateDecrypt(
+      { key: ucKeyPair.privateKey, padding: crypto.constants.RSA_PKCS1_PADDING },
+      Buffer.from(envelope.k, "base64"));
+    const iv = crypto.privateDecrypt(
+      { key: ucKeyPair.privateKey, padding: crypto.constants.RSA_PKCS1_PADDING },
+      Buffer.from(envelope.i, "base64"));
+    const decipher = crypto.createDecipheriv("aes-128-cbc", aesKey, iv);
+    const plain = JSON.parse(Buffer.concat([
+      decipher.update(Buffer.from(envelope.d, "base64")), decipher.final()
+    ]).toString("utf8"));
+    seen.push({ url, envelope, plain, headers: req.headers });
+    const biz = services[plain.service] ? services[plain.service](plain) :
+      { state: { code: 1, msg: "ok" }, data: {} };
+    const cipher = crypto.createCipheriv("aes-128-cbc", aesKey, iv);
+    const d = Buffer.concat([cipher.update(JSON.stringify(biz), "utf8"), cipher.final()])
+      .toString("base64");
+    return jsonRes({ c: biz.state.code, d });
+  };
+}
+function ucSeedStore() {
+  return seedState({ devices: { uc_platform: {
+    androidId: "0123456789abcdef", utdid: "0123456789abcdef01234567",
+    csid: "11111111-2222-4333-8444-555555555555", firstInstallTime: 1700000000000,
+    rsaVer: 1, rsaPubKeyB64: ucSpkiB64, werewolf: "", si: ""
+  } } });
+}
+
+/* 233 mock：onlyId 固定，按协议派生加/解密键。 */
+const M233_ONLY_ID = "0123456789abcdef";
+function m233Keys() {
+  let even = "", odd = "";
+  for (let i = 0; i < M233_ONLY_ID.length; i++) {
+    if (i % 2 === 0) even += M233_ONLY_ID[i]; else odd += M233_ONLY_ID[i];
+  }
+  return {
+    enc: Buffer.from((even + "0000000000000000").slice(0, 16), "utf8"),
+    dec: Buffer.from((odd.split("").reverse().join("") + "0000000000000000").slice(0, 16), "utf8")
+  };
+}
+function m233DecryptRequest(body) {
+  const decipher = crypto.createDecipheriv("aes-128-ecb", m233Keys().enc, null);
+  return JSON.parse(Buffer.concat([
+    decipher.update(Buffer.from(body, "base64")), decipher.final()
+  ]).toString("utf8"));
+}
+function m233EncryptedRes(obj) {
+  const cipher = crypto.createCipheriv("aes-128-ecb", m233Keys().dec, null);
+  const body = Buffer.concat([cipher.update(JSON.stringify(obj), "utf8"), cipher.final()])
+    .toString("base64");
+  return { status: 200, headers: { "Ed-Version": "AO", "Content-Type": "text/plain" }, body };
+}
+function m233SeedStore(extra) {
+  return seedState(Object.assign({
+    devices: { m233: { onlyId: M233_ONLY_ID } }
+  }, extra || {}));
+}
+
+(async function main() {
+  console.log("== 加密工具向量 ==");
+  // 通过面板脚本内部函数不可见，改用已知向量对脚本行为间接验证：
+  // uni_sauth 签名校验通过即证明 HMAC-SHA256 实现正确（见下方改写测试）。
+
+  console.log("== 面板首页 ==");
+  {
+    const { result } = await runScenario({ request: {
+      url: "https://sky-multi-channel-login.com/", method: "GET", headers: {} } });
+    const html = result.response && result.response.body || "";
+    check("返回 200 HTML", result.response && result.response.status === 200 &&
+      html.indexOf("<title>Sky Multi-Channel Login</title>") >= 0);
+    check("暗色风格变量", html.indexOf("--bg:#000") >= 0 &&
+      html.indexOf("--accent:#22c55e") >= 0);
+    check("原版排版结构（无渠道服 seg）", html.indexOf('class="tiles"') >= 0 &&
+      html.indexOf("第三方安卓渠道") >= 0 &&
+      html.indexOf("当前生效") >= 0 &&
+      html.indexOf("记住扫码账号") >= 0 &&
+      html.indexOf("通用扫码登录免重复扫码") >= 0 &&
+      html.indexOf("自检诊断") >= 0 &&
+      html.indexOf("data-seg") < 0 && html.indexOf('class="seg"') < 0);
+    check("官服切换格与游戏药丸", html.indexOf("官服 iOS") >= 0 &&
+      html.indexOf("官服安卓") >= 0 &&
+      html.indexOf('data-official="ios"') >= 0 &&
+      html.indexOf('data-official="official"') >= 0 &&
+      html.indexOf('class="gamepill"') >= 0 &&
+      html.indexOf("明日之后") < 0 && html.indexOf("第五人格") < 0);
+    check("右上角 GitHub 指向公开仓库且无 Bilibili 链接",
+      html.indexOf('href="https://github.com/AXING817/sky-multi-channel-login"') >= 0 &&
+      html.indexOf("sky-multi-channel-login-private") < 0 &&
+      html.indexOf("查看更新") >= 0 &&
+      html.indexOf("bilibili.com") < 0 &&
+      html.indexOf("Naptila/netease-android") < 0);
+    check("瓷砖顺序照原版（4399/B站/华为/荣耀/VIVO/微信/QQ/九游/233）", (() => {
+      const order = ['"4399com","4399"', '"bilibili_sdk","B站"', '"huawei","华为"',
+        '"honor_sdk","荣耀"', '"nearme_vivo","VIVO"', '"myapp","微信","wechat"',
+        '"myapp","QQ","qq"', '"uc_platform","九游"', '"m233","233乐园"'];
+      const idx = order.map(x => html.indexOf(x));
+      return idx.every((v, i) => v >= 0 && (i === 0 || v > idx[i - 1]));
+    })());
+    check("账号下拉启用与删除按钮", html.indexOf('id=\\"acctSel\\"') >= 0 &&
+      html.indexOf('id=\\"delBtn\\"') >= 0 &&
+      html.indexOf("(生效中)") >= 0 &&
+      html.indexOf('id="verifyBtn"') >= 0 &&
+      html.indexOf('id="addBtn"') >= 0);
+    const m = html.match(/<script>([\s\S]*)<\/script>/);
+    let parseOk = false;
+    try { new vm.Script(m[1]); parseOk = true; } catch (e) { parseOk = false; }
+    check("面板页面 JS 可解析", parseOk);
+    const qrSandbox = {};
+    vm.createContext(qrSandbox);
+    vm.runInContext(m[1].slice(m[1].indexOf("const RS_BLOCKS_L")), qrSandbox);
+    const svg = qrSandbox.qrSvg("https://example.invalid/qr", 220);
+    check("面板二维码 SVG 生成", svg.indexOf("<svg") === 0 &&
+      svg.indexOf("<rect") > 0);
+    // 长 URL 二维码：150/250/400/458 字节均生成成功，模块数随版本增长
+    const qrCases = [[150, 53], [250, 65], [400, 77], [458, 81]];
+    let qrLongOk = true, qrDetail = "";
+    for (const [len, viewBox] of qrCases) {
+      const text = ("https://example.invalid/hw-login?token=" +
+        "a".repeat(len)).slice(0, len);
+      try {
+        const out = qrSandbox.qrSvg(text, 220);
+        const vb = Number((out.match(/viewBox="0 0 (\d+)/) || [])[1]);
+        if (vb !== viewBox || out.indexOf("<rect") < 0) {
+          qrLongOk = false; qrDetail = len + "字节 viewBox=" + vb;
+        }
+      } catch (e) { qrLongOk = false; qrDetail = len + "字节抛错 " + e.message; }
+    }
+    check("二维码长 URL 生成（150/250/400/458 字节）", qrLongOk, qrDetail);
+    let qrOverThrew = false;
+    try { qrSandbox.qrSvg("a".repeat(459), 220); } catch (e) { qrOverThrew = true; }
+    check("二维码超 458 字节明确抛错", qrOverThrew);
+    check("打开游戏按钮与 scheme", html.indexOf("启动 光·遇") >= 0 &&
+      html.indexOf("打开游戏") >= 0 &&
+      html.indexOf('href="com.netease.mpay.2jfepsztqu7vc0fg://"') >= 0 &&
+      html.indexOf('APP_SCHEME+"://') >= 0);
+    check("二维码关闭按钮与原文折叠兜底", html.indexOf('id="qrClose"') >= 0 &&
+      html.indexOf('id="qrfold"') >= 0 &&
+      html.indexOf("二维码生成失败，请用下方本机网页登录") >= 0 &&
+      html.indexOf('$("qrtext").textContent=r.qrText') < 0);
+    check("tile 点击只查看不切模式",
+      html.indexOf('viewChannel=el.getAttribute("data-tile");') >= 0 &&
+      html.indexOf('viewEntry=el.getAttribute("data-entry");render()') >= 0 &&
+      html.indexOf('data-tile");setMode') < 0);
+    check("页脚生效说明与诊断折叠",
+      html.indexOf("需在游戏内重新登录或重开游戏才会生效") >= 0 &&
+      html.indexOf('class="diagdetails"') >= 0 &&
+      html.indexOf("uuid 武装") >= 0 && html.indexOf("query 确认") >= 0 &&
+      html.indexOf("uni_sauth 签名") >= 0);
+    check("添加账号按钮与登录入口文案",
+      html.indexOf("+ 添加账号") >= 0 && html.indexOf("微信扫码") >= 0 &&
+      html.indexOf("QQ扫码") >= 0 && html.indexOf("发验证码") >= 0);
+    check("切模式无系统通知、登录成功通知保留",
+      SCRIPT.indexOf("当前模式：") < 0 &&
+      SCRIPT.indexOf('"已保存" + adapter.name') >= 0);
+  }
+  {
+    const { result } = await runScenario({ request: {
+      url: "https://mgbsdk.matrix.netease.com/sky-multi-channel-login",
+      method: "GET", headers: {} } });
+    check("退路入口返回面板", result.response && result.response.status === 200);
+  }
+
+  console.log("== 状态接口 ==");
+  {
+    const { result } = await runScenario({ request: {
+      url: "https://sky-multi-channel-login.com/api/status",
+      method: "GET", headers: {} } });
+    const payload = JSON.parse(result.response.body);
+    check("状态 ok 且含 10 个模式", payload.ok && payload.channels.length === 10);
+    check("渠道未实测标注（华为已真机跑通）", payload.channels
+      .filter(c => c.kind === "channel" && c.id !== "huawei")
+      .every(c => c.tested === false) &&
+      payload.channels.find(c => c.id === "huawei").tested === true);
+    check("不回传 token", result.response.body.indexOf("serviceToken") < 0);
+  }
+
+  console.log("== 模式切换 ==");
+  {
+    const { result, store } = await runScenario({ request: {
+      url: "https://sky-multi-channel-login.com/api/mode", method: "POST",
+      headers: {}, body: JSON.stringify({ mode: "huawei" }) } });
+    const payload = JSON.parse(result.response.body);
+    check("切换到华为", payload.activeMode === "huawei");
+    check("状态已持久化",
+      JSON.parse(store.sky_multi_channel_login).activeMode === "huawei");
+  }
+
+  console.log("== uni_sauth 官服 ==");
+  {
+    const { result } = await runScenario({
+      store: seedState({ activeMode: "ios" }),
+      request: uniSauthRequest(Object.assign({}, baseBody,
+        { login_channel: "huawei", app_channel: "huawei" })) });
+    check("iOS 官服纯透传（残留渠道声明也不改）", !result.body && !result.headers);
+  }
+  {
+    const { result, store } = await runScenario({
+      store: seedState({ activeMode: "official" }),
+      request: uniSauthRequest(baseBody) });
+    const body = JSON.parse(result.body);
+    check("安卓官服只改 platform", body.platform === "ad" &&
+      body.app_channel === "app_store" &&
+      body.source_app_channel === "app_store" &&
+      body.source_platform === "ios" && body.login_channel === "netease");
+    const ts = result.headers["X-Gas-Timestamp"];
+    const nonce = result.headers["X-Gas-Nonce"];
+    const expect = crypto.createHmac("sha256", SIGN_KEY)
+      .update("POST/ma75/sdk/uni_sauth" + result.body + "\n" + ts + "\n" + nonce)
+      .digest("hex");
+    check("改写后签名复算正确", result.headers["X-Client-Sign"] === expect);
+    check("无 Content-Length 时不新增（原版）", !("Content-Length" in result.headers));
+
+    // official 响应回填（渠道 netease，ma75 不回填 PLATFORM/PAY_CHANNEL）
+    const loginJson = Buffer.from(JSON.stringify({
+      sdkuid: "netease-uid", username: "official@163.com",
+      props: { login_channel: "stale", PLATFORM: "ios" } })).toString("base64");
+    const r2 = await runScenario({ store,
+      request: uniSauthRequest(baseBody),
+      response: { status: 200, headers: { "Content-Length": "1" },
+        body: JSON.stringify({ code: 200, unisdk_login_json: loginJson }) } });
+    check("uni_sauth response 只回 body", Object.keys(r2.result).join() === "body");
+    const decoded = JSON.parse(Buffer.from(
+      JSON.parse(r2.result.body).unisdk_login_json, "base64").toString());
+    const seed = JSON.parse(decoded.props.SAUTH_JSON);
+    check("official 只回填 SAUTH_JSON（原版）",
+      decoded.props.login_channel === "stale" && decoded.props.PLATFORM === "ios" &&
+      !("LOGIN_CHANNEL" in decoded.props) && !("SAUTH_STR" in decoded.props) &&
+      !("FULL_UIN" in decoded.props));
+    check("official SAUTH_JSON 无 sdk_udid/hostid/sdklog",
+      seed.platform === "ad" && !("sdk_udid" in seed) &&
+      !("hostid" in seed) && !("sdklog" in seed));
+  }
+  {
+    const { result } = await runScenario({
+      store: seedState({ activeMode: "official" }),
+      request: uniSauthRequest(Object.assign({}, baseBody,
+        { login_channel: "huawei" })) });
+    check("official 真扫第三方 payload 改写渠道声明", !!result.body &&
+      JSON.parse(result.body).login_channel === "huawei" &&
+      JSON.parse(result.body).platform === "ad");
+  }
+  {
+    const { result } = await runScenario({
+      store: seedState({ activeMode: "official" }),
+      request: uniSauthRequest(baseBody, { sign: "deadbeef" }) });
+    check("原签名不符透传兜底", !result.body);
+  }
+  {
+    // 带 ?query 的单一签名形态 + ts/nonce 缺失后缀为空串
+    const { result } = await runScenario({
+      store: seedState({ activeMode: "official" }),
+      request: uniSauthRequest(baseBody, { query: "a=1&b=2", omitTsNonce: true }) });
+    check("query 签名形态与缺 ts/nonce 校验通过",
+      !!result.body && JSON.parse(result.body).platform === "ad");
+  }
+
+  console.log("== uni_sauth 渠道改写（华为全链） ==");
+  {
+    const store = seedState({ activeMode: "huawei",
+      accounts: { huawei: [{ id: "huawei:user-1", uid: "user-1", nick: "华为昵称",
+        cred: { serviceToken: "st-12345678901234567890" }, updatedAt: 1 }] },
+      selected: { huawei: "huawei:user-1" } });
+    const hwBody = Object.assign({}, baseBody, {
+      udid: "udid-1", channel_gameid: "cg-1", hostid: "host-1", sdklog: "log-1",
+      sdk_ext_info: JSON.stringify({ app_channel: "app_store", cp: "i", keep: 1 }) });
+    const { result, store: after } = await runScenario({
+      store, request: uniSauthRequest(hwBody) });
+    const body = JSON.parse(result.body || "{}");
+    const ext = JSON.parse(body.sdk_ext_info || "{}");
+    check("华为声明改写", body.platform === "ad" &&
+      body.login_channel === "huawei" && body.app_channel === "huawei" &&
+      body.source_app_channel === "huawei" && body.source_platform === "ad" &&
+      body.sdkuid === "player-1" && body.sessionid === "sign-1",
+      JSON.stringify(body));
+    check("渠道模式删 channel_gameid 并改 sdk_ext_info",
+      !("channel_gameid" in body) && ext.app_channel === "huawei" &&
+      ext.cp === "a" && ext.keep === 1);
+    check("无 Content-Length 时不新增（华为）", !("Content-Length" in result.headers));
+    const plan = JSON.parse(after.sky_multi_channel_login_plan_ma75 || "{}");
+    check("plan 携带完整改写后 payload",
+      plan.payload && plan.payload.login_channel === "huawei" &&
+      plan.payload.sdkuid === "player-1" && plan.strictUrlEncodeValues === true);
+
+    // 响应回填：props 含大小写变体旧键
+    const loginJson = Buffer.from(JSON.stringify({
+      sdkuid: "player-1", username: "hw-user@example.com",
+      props: { Login_Channel: "stale", session: "stale", PLATFORM: "ios" }
+    })).toString("base64");
+    const r2 = await runScenario({ store: after,
+      request: uniSauthRequest(hwBody),
+      response: { status: 200, headers: {},
+        body: JSON.stringify({ code: 200, unisdk_login_json: loginJson }) } });
+    const decoded = JSON.parse(Buffer.from(
+      JSON.parse(r2.result.body).unisdk_login_json, "base64").toString());
+    const props = decoded.props;
+    const seed = JSON.parse(props.SAUTH_JSON);
+    check("华为 props 回填", props.LOGIN_CHANNEL === "huawei" &&
+      props.APP_CHANNEL === "huawei" && props.SOURCE_APP_CHANNEL === "huawei" &&
+      props.SOURCE_PLATFORM === "ad" && props.UID === "player-1" &&
+      props.UIN === "player-1" && props.CHANNEL_UID === "player-1" &&
+      props.SDK_CHANNEL_ID === "huawei" && props.SESSION === "sign-1" &&
+      props.EXT_ACCESS_TOKEN === "" && props.EXT_ACCOUNT_ID === "" &&
+      props.FULL_UIN === "hw-user@example.com" &&
+      !("Login_Channel" in props) && !("session" in props) &&
+      props.PLATFORM === "ios" && !("PAY_CHANNEL" in props));
+    check("华为 SAUTH_JSON seed 构成", seed.platform === "ad" &&
+      seed.login_channel === "huawei" && seed.sdk_udid === "udid-1" &&
+      typeof seed.realname === "string" &&
+      !("hostid" in seed) && !("sdklog" in seed) &&
+      !("channel_gameid" in seed));
+    check("华为 SAUTH_STR 严格编码且 username 换响应值",
+      props.SAUTH_STR.includes("username=hw-user%40example.com") &&
+      props.SAUTH_STR.includes("realname=%7B") &&
+      props.SAUTH_STR.includes("sdk_udid=udid-1") &&
+      !props.SAUTH_STR.includes("hostid="));
+    const diag = JSON.parse(r2.store.sky_multi_channel_login_diag);
+    check("诊断记录 uni_sauth 签名与回填",
+      diag.uniSauthSign === "ok" && diag.uniSauthBackfill === "ok" &&
+      diag.httpStatus === 200 && diag.gameId === "ma75");
+  }
+  {
+    // sdk_ext_info 解析失败删整字段；响应 code 非 200 不回填
+    const store = seedState({ activeMode: "huawei",
+      accounts: { huawei: [{ id: "huawei:user-1", uid: "user-1", nick: "测试",
+        cred: { serviceToken: "st-12345678901234567890" }, updatedAt: 1 }] },
+      selected: { huawei: "huawei:user-1" } });
+    const badExt = Object.assign({}, baseBody, { sdk_ext_info: "{not-json" });
+    const { result, store: after } = await runScenario({
+      store, request: uniSauthRequest(badExt) });
+    check("sdk_ext_info 解析失败删字段",
+      !("sdk_ext_info" in JSON.parse(result.body || "{}")));
+    const loginJson = Buffer.from(JSON.stringify({
+      sdkuid: "player-1", props: {} })).toString("base64");
+    const r2 = await runScenario({ store: after,
+      request: uniSauthRequest(badExt),
+      response: { status: 200, headers: {},
+        body: JSON.stringify({ code: 500, unisdk_login_json: loginJson }) } });
+    check("响应 code 非 200 透传不回填", !r2.result.body);
+  }
+  {
+    const { result } = await runScenario({
+      store: seedState({ activeMode: "huawei" }),
+      request: uniSauthRequest(baseBody) });
+    check("渠道无账号透传兜底", !result.body);
+  }
+
+  console.log("== 各渠道登录启动与完成（渠道定制 mock） ==");
+  // 华为
+  {
+    const http = (url) => {
+      if (url.includes("/DimensionalCode/getqrInfo")) return jsonRes({
+        qrToken: "hw-qr-token", content: "https://example.invalid/hw-login", qrCode: "hw-qr" },
+        { "Set-Cookie": "hw=1; Path=/" });
+      if (url.includes("/DimensionalCode/async")) return jsonRes({
+        resultCode: "0", userID: "hw-user", userAccount: "hw@example.invalid",
+        accountType: "0", siteID: "1", code: "hw-code" });
+      if (url.includes("/loginByQrCode")) return { status: 200, headers: {},
+        body: "<LoginByQrCodeResp><serviceToken>hw-service-token-1234567890</serviceToken>" +
+          "<nickName>华为测试</nickName></LoginByQrCodeResp>" };
+      return jsonRes({});
+    };
+    const started = await panelApi("/api/login/start", { channel: "huawei" }, { http });
+    check("华为 start 返回二维码与网页登录 URL", started.payload.ok &&
+      started.payload.qrText === "https://example.invalid/hw-login" &&
+      started.payload.url === started.payload.qrText);
+    const polled = await panelApi("/api/login/poll",
+      { channel: "huawei", session: started.payload.session },
+      { http, store: started.store });
+    check("华为 poll 保存账号", polled.payload.ok && polled.payload.status === "done");
+  }
+  // 荣耀
+  {
+    const http = (url, method, req) => {
+      if (url.includes("hnid-drcn.cloud.hihonor.com/DimensionalCode/getqrInfo")) return jsonRes({
+        qrToken: "honor-qr-token",
+        content: "https://example.invalid/honor?qRCode=honor-qr&qrSiteID=1" },
+        { "Set-Cookie": "honor=1; Path=/" });
+      if (url.includes("/DimensionalCode/async")) return jsonRes({
+        resultCode: "0", userID: "honor-user", userAccount: "honor@example.invalid",
+        accountType: "0", siteID: "1", code: "honor-code", riskToken: "risk-1" });
+      if (url.includes("/loginByQrCode")) return { status: 200, headers: {},
+        body: "<Resp><serviceToken>honor-service-token-1234567890</serviceToken>" +
+          "<userID>honor-user</userID><nickName>荣耀测试</nickName></Resp>" };
+      if (url.includes("/oauth2/v3/silent_token")) {
+        const form = formOf(req);
+        const expect = "honor-service-token-".slice(0, 20) +
+          crypto.createHash("sha256")
+            .update("honor-service-token-1234567890:com.netease.sky.honor").digest("hex");
+        check("荣耀 silent_token 变换正确", form.service_token === expect &&
+          form.client_id === "104450825" && req.headers.Authorization === undefined);
+        return jsonRes({ code: "honor-oauth-code" });
+      }
+      if (url.includes("/aggregate/login")) return jsonRes({
+        errorCode: 0,
+        loginData: { errorCode: 0, data: {
+          unionToken: { openId: "honor-open", token: "honor-union-token" },
+          displayName: "荣耀聚合昵称" } } });
+      return jsonRes({});
+    };
+    const started = await panelApi("/api/login/start", { channel: "honor_sdk" }, { http });
+    check("荣耀 start 返回二维码与网页登录 URL", started.payload.ok &&
+      started.payload.qrText.includes("qRCode=honor-qr") &&
+      started.payload.session.pending === true &&
+      JSON.parse(started.store.sky_multi_channel_login)
+        .pendingLogin.honor_sdk.qrCode === "honor-qr");
+    const polled = await panelApi("/api/login/poll",
+      { channel: "honor_sdk", session: started.payload.session },
+      { http, store: started.store });
+    const saved = JSON.parse(polled.store.sky_multi_channel_login)
+      .accounts.honor_sdk[0];
+    check("荣耀 poll 聚合登录并保存 unionToken", polled.payload.status === "done" &&
+      saved.cred.unionToken.openId === "honor-open" && saved.nick === "荣耀聚合昵称");
+  }
+  // vivo
+  {
+    const started = await panelApi("/api/login/start", { channel: "nearme_vivo" });
+    check("vivo start 返回官方登录 URL", started.payload.ok &&
+      started.payload.url ===
+        "https://passport.vivo.com.cn/#/login?client_id=67&redirect_uri=" +
+        "https%3A%2F%2Fjoint.vivo.com.cn%2Fgame-subaccount-login%3Ffrom%3Dlogin&cha=1");
+    const http = (url, method, req) => {
+      if (url.includes("/h5/union/get")) {
+        check("vivo union/get 带 gamePackage", url.includes("gamePackage=com.netease.sky.vivo"));
+        return jsonRes({ code: 0, data: { openId: "vivo-main", nickName: "主号",
+          subAccounts: [{ subOpenId: "vivo-sub-1", nickName: "小号1" },
+            { subOpenId: "vivo-sub-2", nickName: "小号2" }] } },
+          { "Set-Cookie": "vivo=2; Path=/" });
+      }
+      if (url.includes("/h5/union/use")) {
+        const form = formOf(req);
+        check("vivo union/use 参数", form.noLoading === "true" &&
+          form.gamePackage === "com.netease.sky.vivo" && !!form.subOpenId);
+        return jsonRes({ code: 0, data: "vivo-open-token-" + form.subOpenId });
+      }
+      return jsonRes({});
+    };
+    const polled = await panelApi("/api/login/poll", {
+      channel: "nearme_vivo",
+      session: { captured: { cookie: "vivo=1", openid: "vivo-main" } }
+    }, { http, store: started.store });
+    const saved = JSON.parse(polled.store.sky_multi_channel_login)
+      .accounts.nearme_vivo[0];
+    check("vivo poll 保存小号与 openToken", polled.payload.status === "done" &&
+      saved.cred.subOpenId === "vivo-sub-1" &&
+      saved.cred.openToken === "vivo-open-token-vivo-sub-1" &&
+      saved.cred.subAccounts.length === 2);
+    const switched = await panelApi("/api/account/subselect",
+      { channel: "nearme_vivo", subOpenId: "vivo-sub-2" },
+      { http, store: polled.store });
+    const afterSwitch = JSON.parse(switched.store.sky_multi_channel_login)
+      .accounts.nearme_vivo[0];
+    check("vivo 面板切换小号", switched.payload.ok &&
+      afterSwitch.cred.subOpenId === "vivo-sub-2" && afterSwitch.uid === "vivo-main");
+  }
+  // B站
+  {
+    const http = (url) => {
+      if (url.includes("/qrcode/login/generate")) return jsonRes({
+        code: 0, ticket: "bili-ticket", redirect_url: "https://example.invalid/bili",
+        game_base_id: "833" });
+      if (url.includes("/qrcode/login/status/poll")) return jsonRes({
+        code: 0, uid: "bili-uid", access_key: "bili-access", uname: "B站测试" });
+      return jsonRes({});
+    };
+    const started = await panelApi("/api/login/start", { channel: "bilibili_sdk" }, { http });
+    check("B站 start 返回拼装二维码", started.payload.ok &&
+      started.payload.qrText.includes("ticket=bili-ticket") &&
+      started.payload.qrText.includes("fromNative=false&id=833"));
+    const polled = await panelApi("/api/login/poll",
+      { channel: "bilibili_sdk", session: started.payload.session },
+      { http, store: started.store });
+    check("B站 poll 保存账号", polled.payload.status === "done");
+  }
+  // 4399
+  {
+    const http = (url) => {
+      if (url.includes("openapiv2/oauth.html")) return jsonRes({
+        code: "607", result: { login_url: "https://example.invalid/4399-login" } });
+      return jsonRes({});
+    };
+    const started = await panelApi("/api/login/start", { channel: "4399com" }, { http });
+    check("4399 start 返回登录 URL", started.payload.ok &&
+      started.payload.url === "https://example.invalid/4399-login");
+    const polled = await panelApi("/api/login/poll", {
+      channel: "4399com",
+      session: { captured: { uid: "4399-uid", state: "4399-state",
+        access_token: "4399-access", refresh_token: "4399-refresh", nick: "4399测试" } }
+    }, { http, store: started.store });
+    check("4399 回调 poll 保存账号", polled.payload.status === "done");
+  }
+  // 应用宝微信
+  {
+    const http = (url) => {
+      if (url.includes("ysdk.qq.com/auth/wx_scan_code_login")) {
+        const q = Object.fromEntries(new URL(url).searchParams);
+        check("微信 YSDK 申请带 sig/timestamp", !!q.sig && !!q.timestamp &&
+          q.loginplatform === "2" && !q.offerid);
+        return jsonRes({ ret: 0, msg: "ok", appid: "wx365db603f56bf4da",
+          bundleid: "com.netease.sky", scope: "snsapi_userinfo", state: "wx-state" });
+      }
+      if (url.includes("open.weixin.qq.com/connect/sdk/qrconnect")) return jsonRes({
+        uuid: "wx-uuid", qrcode: { qrcodebase64: pngB64(200, 200) } });
+      if (url.includes("long.open.weixin.qq.com")) return jsonRes({
+        wx_errcode: 405, wx_code: "wx-code" });
+      if (url.includes("ysdk.qq.com/auth/wx_verify_code")) return jsonRes({
+        ret: 0, openid: "wx-open", atk: "wx-atk", rtk: "wx-rtk",
+        pf: "wx-pf", pfKey: "wx-pfkey", atk_expire: 7200 });
+      if (url.includes("api.weixin.qq.com/sns/userinfo")) return jsonRes({ nickname: "微信测试" });
+      return jsonRes({});
+    };
+    const started = await panelApi("/api/login/start",
+      { channel: "myapp", entry: "wechat" }, { http });
+    check("微信 start 返回二维码图片", started.payload.ok &&
+      started.payload.qrImage.startsWith("data:image/png;base64,"));
+    const polled = await panelApi("/api/login/poll",
+      { channel: "myapp", session: started.payload.session },
+      { http, store: started.store });
+    const saved = JSON.parse(polled.store.sky_multi_channel_login).accounts.myapp[0];
+    check("微信 poll 保存 pfKey 凭证", polled.payload.status === "done" &&
+      saved.cred.pfkey === "wx-pfkey" && saved.nick === "微信测试");
+  }
+  // 应用宝 QQ
+  {
+    const http = (url, method, req) => {
+      if (url.includes("openmobile.qq.com/oauth2.0/m_authorize")) return {
+        status: 302, body: "",
+        headers: { Location: "https://xui.ptlogin2.qq.com/cgi-bin/xlogin?appid=716027609&pt_3rd_aid=1109425751",
+          "Set-Cookie": "m=1; Path=/" } };
+      if (url.includes("xui.ptlogin2.qq.com")) return { status: 200, headers: {},
+        body: "ptui_version=encodeURIComponent(\"22081214\")" };
+      if (url.includes("ssl.ptlogin2.qq.com/ptqrshow")) return { status: 200,
+        headers: { "Set-Cookie": "qrsig=qq-sig; Path=/" },
+        body: "ptui_qrcode_CB({qrcode:\"https://example.invalid/qq-qr\"})" };
+      if (url.includes("ssl.ptlogin2.qq.com/ptqrlogin")) return { status: 200, headers: {},
+        body: "ptuiCB('0','0','https://example.invalid/jump','','登录成功','QQ昵称')" };
+      if (url === "https://example.invalid/jump") return { status: 302, body: "",
+        headers: { Location: "auth://tauth.qq.com/?code=qq-code&pf=qq-pf&pfkey=qq-pfkey" } };
+      if (url.includes("ysdk.qq.com/cmd/QQCodeLogin")) {
+        const sec = req.headers["Auth-Request-Time"];
+        const plain = "POST\n/cmd/QQCodeLogin\njson\nysdk\n" + sec + "\n" + req.body;
+        const expect = crypto.createHmac("sha256", "yyb@cloud_game:CQ8FA#")
+          .update(plain).digest("base64");
+        check("QQCodeLogin 签名头正确", req.headers["Auth-Secret-Digest"] === expect &&
+          req.headers["Content-Type"] === "json");
+        return jsonRes({ code: 0, data: { ret: 0, openID: "qq-open",
+          accessToken: "qq-atk", refreshToken: "qq-rtk", expiresIn: 5184000 } });
+      }
+      if (url.includes("graph.qq.com/user/get_user_info")) return jsonRes({ nickname: "QQ测试" });
+      return jsonRes({});
+    };
+    const started = await panelApi("/api/login/start",
+      { channel: "myapp", entry: "qq" }, { http });
+    check("QQ start 返回二维码与一键授权", started.payload.ok &&
+      started.payload.qrText === "https://example.invalid/qq-qr" &&
+      started.payload.url.startsWith("wtloginmqq3://"));
+    const polled = await panelApi("/api/login/poll",
+      { channel: "myapp", session: started.payload.session },
+      { http, store: started.store });
+    const saved = JSON.parse(polled.store.sky_multi_channel_login).accounts.myapp[0];
+    check("QQ poll 保存账号与 pf/pfkey", polled.payload.status === "done" &&
+      saved.cred.openid === "qq-open" && saved.cred.pfkey === "qq-pfkey");
+  }
+  // 九游
+  {
+    const seen = [];
+    const http = ucMock({
+      "system.getSecurityKey": () => ({ state: { code: 1, msg: "ok" },
+        data: { securityKey: "1|" + ucSpkiB64, device: "werewolf-1" } }),
+      "si.apply": () => ({ state: { code: 1, msg: "ok" }, data: { si: "si-1" } }),
+      "unifiedAccount.sendSmsCode": (plain) => {
+        check("九游发短信字段", plain.data.mobile === "13800000000" &&
+          plain.data.countryCode === "86" && plain.game.gameId === 918836 &&
+          plain.client.si === "si-1");
+        return { state: { code: 1, msg: "ok" }, data: {} };
+      },
+      "unifiedAccount.loginBySmsCode": (plain) => {
+        if (!plain.data.accountId) return { state: { code: 214, msg: "multi" },
+          data: { serviceTicket: "ticket-1", mobile: "13800000000",
+            accountList: [{ accountId: "uc-1", description: "九游一" },
+              { accountId: "uc-2", accountRemark: "九游二" }] } };
+        check("九游多账号回提字段", plain.data.serviceTicket === "ticket-1" &&
+          plain.data.loginType === 1);
+        return { state: { code: 1, msg: "ok" }, data: {
+          sid: "uc-sid", accountId: plain.data.accountId,
+          refreshToken: "uc-refresh", timeout: 3600, mobile: "13800000000" } };
+      }
+    }, seen);
+    const sent = await panelApi("/api/login/start",
+      { channel: "uc_platform", step: "send", phone: "13800000000" },
+      { http, store: ucSeedStore() });
+    check("九游 start 发短信成功", sent.payload.ok && sent.payload.kind === "sms");
+    check("九游信封形态", seen.length >= 3 && seen.every(x =>
+      x.envelope.k && x.envelope.i && x.envelope.d && x.envelope.v === 1 &&
+      x.url.includes("?ver=0&df=adat&os=android")));
+    const choose = await panelApi("/api/login/start",
+      { channel: "uc_platform", step: "login", phone: "13800000000", smsCode: "123456" },
+      { http, store: sent.store });
+    check("九游多账号返回选择结构", choose.payload.ok &&
+      choose.payload.status === "choose_account" && choose.payload.accounts.length === 2);
+    const logged = await panelApi("/api/login/start", {
+      channel: "uc_platform", step: "login", phone: "13800000000",
+      smsCode: "123456", session: choose.payload.session, accountId: "uc-2"
+    }, { http, store: choose.store });
+    check("九游选号后登录保存", logged.payload.status === "done");
+  }
+  // 233乐园
+  {
+    const seen = [];
+    const http = (url, method, req) => {
+      seen.push({ url, req });
+      if (url.includes("/verification/captcha/create")) {
+        const plain = m233DecryptRequest(req.body);
+        check("233 滑块出图字段", plain.bizCode === "ly_login_1wd65k6j" &&
+          plain.type === "blockPuzzle" && req.headers["Ed-Version"] === "AO");
+        return m233EncryptedRes({ code: 200, message: "ok", data: {
+          token: "cap-token", image: pngB64(310, 155),
+          param: { blockImage: pngB64(47, 155) } } });
+      }
+      if (url.includes("/verification/captcha/verify")) {
+        const plain = m233DecryptRequest(req.body);
+        const points = JSON.parse(plain.points);
+        check("233 滑块校验坐标", plain.token === "cap-token" &&
+          points.x === 131.5 && points.y === 5);
+        return m233EncryptedRes({ code: 200, data: { verificationToken: "verify-token" } });
+      }
+      if (url.includes("/auth/v1/sms/phone/login/with/length")) {
+        const body = JSON.parse(req.body);
+        if (!body.verificationToken) return jsonRes({ code: 151000, message: "need captcha", data: {} });
+        check("233 发短信字段", body.phoneNumber === "13800000000" &&
+          body.verificationToken === "verify-token");
+        return jsonRes({ code: 200, data: { success: true, length: 6 } });
+      }
+      if (url.includes("/auth/v1/phone/login")) {
+        const body = JSON.parse(req.body);
+        check("233 登录字段", body.phoneCode === "123456" && body.enableDoubleToken === true);
+        return jsonRes({ code: 200, data: {
+          accessToken: "233-access", refreshToken: "233-refresh",
+          accessTokenExpire: Math.floor(Date.now() / 1000) + 3600,
+          myInfo: { nickname: "233测试" } } });
+      }
+      if (url.includes("sso.233lyly.com/sso/sdk/empower/v2/check")) {
+        check("233 SSO check 头与体", req.headers.appKey === "168061442297" &&
+          JSON.parse(req.body).selfPkgName === "com.netease.sky.meta");
+        return jsonRes({ code: 200, data: { tempToken: "temp-token" } });
+      }
+      if (url.includes("sso.233lyly.com/sso/sdk/empower/v2/auth/token")) {
+        const body = JSON.parse(req.body);
+        check("233 SSO auth/token 字段", body.tempToken === "temp-token" &&
+          body.userAuthToken === "233-access");
+        return jsonRes({ code: 200, data: { authToken: "auth-token" } });
+      }
+      if (url.includes("combine.233lyly.com/combine/auth/v2/account/sso/check")) {
+        const plain = m233DecryptRequest(req.body);
+        check("233 combine sso/check 加密体", plain.authToken === "auth-token" &&
+          req.headers.appKey === "168061442297");
+        return m233EncryptedRes({ code: 200, data: {
+          combineToken: "combine-token",
+          myInfo: { uuid: "233-uuid", sessionId: "233-session",
+            nickname: "233聚合昵称", bindIdCard: true, age: 20 } } });
+      }
+      return jsonRes({ code: 200, data: {} });
+    };
+    const captcha = await panelApi("/api/login/start",
+      { channel: "m233", step: "send", phone: "13800000000" },
+      { http, store: m233SeedStore() });
+    check("233 start 需要滑块时返回滑块图", captcha.payload.ok &&
+      captcha.payload.status === "captcha_required" &&
+      !!captcha.payload.captcha.background && !!captcha.payload.captcha.slider);
+    const sent = await panelApi("/api/login/start", {
+      channel: "m233", step: "send", phone: "13800000000",
+      session: captcha.payload.session, captchaToken: captcha.payload.captcha.token,
+      captchaRatio: 0.5, captchaWidth: 310, captchaSliderWidth: 47
+    }, { http, store: captcha.store });
+    check("233 滑块校验后发短信", sent.payload.ok &&
+      sent.payload.message.includes("短信验证码已发送"));
+    const logged = await panelApi("/api/login/start", {
+      channel: "m233", step: "login", phone: "13800000000",
+      smsCode: "123456", session: sent.payload.session
+    }, { http, store: sent.store });
+    const saved = JSON.parse(logged.store.sky_multi_channel_login).accounts.m233[0];
+    check("233 登录聚合保存游戏会话", logged.payload.status === "done" &&
+      saved.cred.uuid === "233-uuid" && saved.cred.sessionId === "233-session" &&
+      saved.cred.age === 20);
+  }
+
+  console.log("== 各渠道 prepare / 续期 ==");
+  {
+    const store = seedState({ activeMode: "honor_sdk",
+      accounts: { honor_sdk: [{ id: "honor_sdk:u1", uid: "u1", nick: "荣耀",
+        cred: { serviceToken: "honor-service-token-1234567890", siteId: "1",
+          userId: "u1", unionToken: { openId: "old-open", token: "old/token" } },
+        updatedAt: 1 }] },
+      selected: { honor_sdk: "honor_sdk:u1" } });
+    const http = (url) => {
+      if (url.includes("/aggregate/configLogin")) return jsonRes({ errorCode: 0,
+        data: { unionToken: { openId: "new-open", token: "new/token" } } });
+      return jsonRes({});
+    };
+    const verified = await panelApi("/api/account/verify",
+      { channel: "honor_sdk" }, { http, store });
+    check("荣耀 prepare configLogin 续期", verified.payload.ok);
+  }
+  {
+    const store = seedState({ activeMode: "nearme_vivo",
+      accounts: { nearme_vivo: [{ id: "nearme_vivo:sub1", uid: "sub1", nick: "vivo",
+        cred: { openId: "main", subOpenId: "sub1", openToken: "cached",
+          cookie: "vivo=1", subAccounts: [{ subOpenId: "sub1", nickName: "小号" }] },
+        updatedAt: 1 }] },
+      selected: { nearme_vivo: "nearme_vivo:sub1" } });
+    const { result } = await runScenario({ store,
+      request: uniSauthRequest(baseBody),
+      http: (url) => url.includes("/h5/union/use")
+        ? jsonRes({ code: 0, data: "vivo/token" }) : jsonRes({}) });
+    const body = JSON.parse(result.body || "{}");
+    check("vivo uni_sauth 改写与斜杠转义", body.login_channel === "nearme_vivo" &&
+      body.sdkuid === "sub1" && body.sessionid === "vivo/token" &&
+      result.body.includes("vivo\\/token"));
+  }
+  {
+    const base = JSON.parse(ucSeedStore().sky_multi_channel_login);
+    base.activeMode = "uc_platform";
+    base.accounts = { uc_platform: [{ id: "uc_platform:uc-1", uid: "uc-1",
+      nick: "九游", cred: { sid: "old-sid", refreshToken: "uc-refresh",
+        accountId: "uc-1", sidExpiresAt: Date.now() - 1000 }, updatedAt: 1 }] };
+    base.selected = { uc_platform: "uc_platform:uc-1" };
+    base.devices.uc_platform.si = "si-1";
+    const seen = [];
+    const http = ucMock({
+      "ucid.user.refreshLogin": (plain) => {
+        check("九游 refreshLogin 只有 sid/refreshToken",
+          Object.keys(plain.data).sort().join(",") === "refreshToken,sid");
+        return { state: { code: 1, msg: "ok" }, data: {
+          sid: "new-sid", accountId: "uc-1", refreshToken: "new-refresh", timeout: 3600 } };
+      }
+    }, seen);
+    const verified = await panelApi("/api/account/verify",
+      { channel: "uc_platform" },
+      { http, store: { sky_multi_channel_login: JSON.stringify(base) } });
+    check("九游 prepare 续期", verified.payload.ok);
+  }
+  {
+    const store = m233SeedStore({ activeMode: "m233",
+      accounts: { m233: [{ id: "m233:uuid1", uid: "uuid1", nick: "233",
+        cred: { accessToken: "access", refreshToken: "refresh",
+          accessTokenExpiresAt: Date.now() + 3600000, uuid: "uuid1",
+          sessionId: "old-session", combineToken: "combine", age: 20 },
+        updatedAt: 1 }] },
+      selected: { m233: "m233:uuid1" } });
+    const http = (url, method, req) => {
+      if (url.includes("/combine/auth/v2/account/check")) {
+        check("233 combine check 带 Authorization", req.headers.Authorization === "combine" &&
+          req.headers.uuid === "uuid1");
+        return m233EncryptedRes({ code: 200, data: {
+          combineToken: "combine-2",
+          myInfo: { uuid: "uuid1", sessionId: "new-session", age: 20 } } });
+      }
+      return jsonRes({ code: 200, data: {} });
+    };
+    const verified = await panelApi("/api/account/verify",
+      { channel: "m233" }, { http, store });
+    check("233 prepare combine 续期", verified.payload.ok);
+  }
+  {
+    const store = seedState({ activeMode: "myapp",
+      accounts: { myapp: [{ id: "myapp:wx-open", uid: "wx-open", nick: "微信",
+        cred: { entry: "wechat", openid: "wx-open", atk: "old-atk", rtk: "old-rtk",
+          pf: "pf", pfkey: "pfkey", atkExpire: 7200,
+          issuedAt: Math.floor(Date.now() / 1000) - 8000 }, updatedAt: 1 }] },
+      selected: { myapp: "myapp:wx-open" } });
+    const http = (url) => {
+      if (url.includes("sns/oauth2/refresh_token")) return jsonRes({
+        access_token: "new-atk", refresh_token: "new-rtk",
+        openid: "wx-open", expires_in: 7200 });
+      return jsonRes({});
+    };
+    const verified = await panelApi("/api/account/verify",
+      { channel: "myapp" }, { http, store });
+    const saved = JSON.parse(verified.store.sky_multi_channel_login).accounts.myapp[0];
+    check("微信 prepare rtk 续期", verified.payload.ok && saved.cred.atk === "new-atk");
+  }
+
+  console.log("== MPay 扫码桥 ==");
+  const bridgeStore = (patch) => seedState(Object.assign({
+    activeMode: "huawei",
+    accounts: { huawei: [{ id: "huawei:user-1", uid: "user-1", nick: "华为昵称",
+      cred: { serviceToken: "st-12345678901234567890" }, updatedAt: 1 }] },
+    selected: { huawei: "huawei:user-1" }
+  }, patch || {}));
+  const mpayReq = (path, body) => ({
+    url: "https://service.mkey.163.com" + path, method: "POST",
+    headers: {}, body: body === undefined ? "{}" : body });
+  const mpayResp = (obj, headers) => ({
+    status: 200, headers: headers || {}, body: JSON.stringify(obj) });
+  const stateOf = (store) => JSON.parse(store.sky_multi_channel_login);
+
+  // login_methods 注入：桥就绪置顶、剔除旧 type17、不设 select_platform 组开关
+  {
+    const { result, store } = await runScenario({
+      store: bridgeStore(),
+      request: mpayReq("/mpay/games/xxx-ma75/login_methods"),
+      response: mpayResp({ entrance: [[{ type: 17, name: "旧" }, { type: 1 }],
+        [{ type: 17, name: "旧2" }]] }) });
+    const data = JSON.parse(result.body);
+    check("login_methods 桥就绪注入置顶", data.entrance[0][0].type === 17 &&
+      data.entrance[0][0].name === "渠道服秒登(扫码)" &&
+      data.entrance[0][0].hot === true && data.entrance[0][1].type === 1 &&
+      data.entrance[1].length === 0);
+    check("login_methods 不设 select_platform 组开关",
+      !("select_platform" in data) && !("qrcode_select_platform" in data));
+    check("MPay response 只回 body", Object.keys(result).join() === "body");
+    check("诊断记录 login_methods",
+      JSON.parse(store.sky_multi_channel_login_diag).stage === "login_methods" &&
+      JSON.parse(store.sky_multi_channel_login_diag).bridgeReady === true);
+  }
+  // login_methods 桥未就绪：末尾追加普通扫码入口；entrance 缺失建 [[entry]]
+  {
+    const { result } = await runScenario({
+      store: seedState({ activeMode: "ios" }),
+      request: mpayReq("/mpay/games/ma75/login_methods"),
+      response: mpayResp({ entrance: [[{ type: 1 }]] }) });
+    const data = JSON.parse(result.body);
+    check("login_methods 未就绪末尾追加", data.entrance[0][1].type === 17 &&
+      data.entrance[0][1].name === "扫码登录");
+    const r2 = await runScenario({
+      store: seedState({ activeMode: "official" }),
+      request: mpayReq("/mpay/games/ma75/login_methods"),
+      response: mpayResp({}) });
+    const d2 = JSON.parse(r2.result.body);
+    check("login_methods entrance 缺失建组",
+      Array.isArray(d2.entrance) && d2.entrance[0][0].type === 17);
+  }
+  // config 开关（含 rememberQr 字段）与结构不符透传
+  {
+    const cfgBody = { game: { config: { modules: {
+      login: { qrcode: {} } } } } };
+    const { result } = await runScenario({
+      store: bridgeStore(),
+      request: mpayReq("/mpay/games/ma75/config"),
+      response: mpayResp(cfgBody) });
+    const cfg = JSON.parse(result.body).game.config;
+    const qr = cfg.modules.login.qrcode;
+    check("config 开关全开", cfg.qrcode_login_allow_third_party_channel === true &&
+      cfg.modules.login.select_platform === true &&
+      cfg.modules.login.qrcode_select_platform === true &&
+      qr.enabled === true && qr.allow_mobile === 1 &&
+      qr.allow_third_party_channel === true &&
+      qr.allow_scan_mobile_qrcode === true && qr.only_allow_ios_scan === false);
+    check("config rememberQr 字段", cfg.web_token_persist === true &&
+      qr.web_token_persist === 1 && qr.web_token_persist_3party === 1);
+    const r2 = await runScenario({
+      store: seedState({ activeMode: "ios", settings: { rememberQr: false } }),
+      request: mpayReq("/mpay/games/ma75/config"),
+      response: mpayResp({ game: { config: { modules: {
+        login: {}, "login.qrcode": {} } } } }) });
+    const cfg2 = JSON.parse(r2.result.body).game.config;
+    check("config 不分模式且 login.qrcode 键形态",
+      cfg2.modules["login.qrcode"].enabled === true &&
+      !("web_token_persist" in cfg2) &&
+      !("web_token_persist" in cfg2.modules["login.qrcode"]));
+    const r3 = await runScenario({
+      store: bridgeStore(),
+      request: mpayReq("/mpay/games/ma75/config"),
+      response: mpayResp({ game: {} }) });
+    check("config 结构不符透传", !r3.result.body);
+  }
+  // create_login request cv 改写 / 非 ma75 透传
+  {
+    const { result, store } = await runScenario({
+      store: bridgeStore(),
+      request: mpayReq("/mpay/api/qrcode/create_login?jf_game_id=xxx-ma75&cv=c1.0&x=1") });
+    check("create_login cv 强制改写", result.url.includes("cv=c3.15.0") &&
+      result.url.includes("jf_game_id=xxx-ma75") && result.url.includes("x=1"));
+    const diag = JSON.parse(store.sky_multi_channel_login_diag);
+    check("诊断记录 cv 改前改后", diag.cvBefore === "c1.0" &&
+      diag.cvAfter === "c3.15.0" && diag.gameId === "ma75");
+    const r2 = await runScenario({
+      store: bridgeStore(),
+      request: mpayReq("/mpay/api/qrcode/create_login?game_id=ma75") });
+    check("create_login 缺 cv 时追加", r2.result.url.includes("cv=c3.15.0"));
+    const r3 = await runScenario({
+      store: bridgeStore(),
+      request: mpayReq("/mpay/api/qrcode/create_login?jf_game_id=xxx-abc123&cv=c1.0") });
+    check("create_login 非 ma75 透传", !r3.result.url);
+  }
+  // create_login response 武装 pending / 未就绪清除
+  let armedStore;
+  {
+    const { result, store } = await runScenario({
+      store: bridgeStore(),
+      request: mpayReq("/mpay/api/qrcode/create_login?jf_game_id=ma75&cv=c3.15.0"),
+      response: mpayResp({ uuid: "uuid-abc", query_interval: 5 }) });
+    armedStore = store;
+    const pending = stateOf(store).pendingBridgeQr;
+    check("create_login 武装 pending 并改 query_interval",
+      JSON.parse(result.body).query_interval === 1 &&
+      pending.uuid === "uuid-abc" && pending.gameId === "ma75" &&
+      pending.mode === "huawei" && pending.createdAt > 0);
+    check("诊断记录 uuid 武装",
+      JSON.parse(store.sky_multi_channel_login_diag).uuidArmed === true);
+    const r2 = await runScenario({
+      store: seedState({ activeMode: "ios",
+        pendingBridgeQr: { uuid: "old", gameId: "ma75", mode: "huawei",
+          createdAt: Date.now() } }),
+      request: mpayReq("/mpay/api/qrcode/create_login?jf_game_id=ma75"),
+      response: mpayResp({ uuid: "uuid-new" }) });
+    check("create_login 桥未就绪清 pending 且透传",
+      !r2.result.body && stateOf(r2.store).pendingBridgeQr === null);
+  }
+  // qrcode/query 伪造结构与窗口
+  let confirmedStore;
+  {
+    const { result, store } = await runScenario({
+      store: armedStore,
+      request: mpayReq("/mpay/api/qrcode/query?uuid=uuid-abc"),
+      response: mpayResp({ code: 1, reason: "waiting", qrcode: { status: 0 } }) });
+    confirmedStore = store;
+    const data = JSON.parse(result.body);
+    check("query 伪造已确认结构", !("code" in data) && !("reason" in data) &&
+      data.qrcode.status === 2 && data.qrcode.uuid === "uuid-abc" &&
+      data.qrcode.valid === 1 &&
+      data.login_info.login_channel === "netease" &&
+      data.login_info.code === "netease_qr_bridge_uuid-abc");
+    check("query 写 confirmedAt 与诊断",
+      stateOf(store).pendingBridgeQr.confirmedAt > 0 &&
+      JSON.parse(store.sky_multi_channel_login_diag).queryConfirmed === true);
+    const mismatch = await runScenario({
+      store: armedStore,
+      request: mpayReq("/mpay/api/qrcode/query?uuid=other"),
+      response: mpayResp({ qrcode: { status: 0 } }) });
+    check("query uuid 不一致透传", !mismatch.result.body);
+    const expiredState = stateOf(armedStore);
+    expiredState.pendingBridgeQr.createdAt = Date.now() - 121000;
+    const expired = await runScenario({
+      store: { sky_multi_channel_login: JSON.stringify(expiredState) },
+      request: mpayReq("/mpay/api/qrcode/query?uuid=uuid-abc"),
+      response: mpayResp({ qrcode: { status: 0 } }) });
+    check("query 超 120 秒窗口透传", !expired.result.body);
+  }
+  // exchange_token：confirmed 窗口整包替换 + 头处理 + 身份持久化复用
+  let bridgeIdentity;
+  {
+    const { result, store } = await runScenario({
+      store: confirmedStore,
+      request: mpayReq("/mpay/api/users/login/qrcode/exchange_token?jf_game_id=ma75",
+        JSON.stringify({ code: "netease_qr_bridge_uuid-abc" })),
+      response: mpayResp({ user: { id: "real" } },
+        { "Content-Length": "99", "Content-Encoding": "gzip",
+          "Transfer-Encoding": "chunked", Connection: "keep-alive",
+          "x-uni-encryption": "1", "Content-Type": "text/plain" }) });
+    const data = JSON.parse(result.body);
+    bridgeIdentity = stateOf(store).bridgeIdentity;
+    check("exchange 整包替换桥接用户", result.status === 200 &&
+      /^\d{16}$/.test(data.user.id) && !!data.user.token &&
+      data.user.login_type === 1 && data.user.login_channel === "netease" &&
+      data.user.nickname === "华为昵称" &&
+      data.user.client_username === "华为昵称" &&
+      data.user.display_username === "华为昵称" &&
+      data.user.need_aas === 0 && data.user.realname_status === 2 &&
+      data.user.realname_verify_status === 2 && data.user.verify_status === 0 &&
+      data.user.detect_is_new_user === false && data.user.is_new === false &&
+      JSON.parse(Buffer.from(data.user.client_data, "base64").toString())
+        .display_username === "华为昵称");
+    check("桥假用户 ext_info 恒空（原版）", JSON.stringify(data.ext_info) === "{}");
+    check("exchange 剥 hop/加密头并设 JSON/no-store",
+      !("Content-Length" in result.headers) &&
+      !("Content-Encoding" in result.headers) &&
+      !("Transfer-Encoding" in result.headers) &&
+      !("Connection" in result.headers) &&
+      !("x-uni-encryption" in result.headers) &&
+      result.headers["Content-Type"].includes("application/json") &&
+      result.headers["Cache-Control"] === "no-store");
+    check("exchange 身份持久化且 pending 清除",
+      bridgeIdentity.uid === data.user.id &&
+      bridgeIdentity.token === data.user.token &&
+      stateOf(store).pendingBridgeQr === null &&
+      JSON.parse(store.sky_multi_channel_login_diag).exchangeVia === "plain");
+
+    // 再次 exchange（请求侧标记路径）复用同一身份
+    const mark = await runScenario({
+      store,
+      request: mpayReq("/mpay/api/users/login/qrcode/exchange_token",
+        "code=netease_qr_bridge_uuid-abc") });
+    check("exchange request 写 15 秒标记",
+      !!mark.store.sky_multi_channel_login_bridge_exch);
+    const again = await runScenario({
+      store: mark.store,
+      request: mpayReq("/mpay/api/users/login/qrcode/exchange_token", "{}"),
+      response: mpayResp({}) });
+    const data2 = JSON.parse(again.result.body);
+    check("exchange 标记命中且身份复用", data2.user.id === bridgeIdentity.uid &&
+      data2.user.token === bridgeIdentity.token);
+    const real = await runScenario({
+      store: again.store,
+      request: mpayReq("/mpay/api/users/login/qrcode/exchange_token",
+        JSON.stringify({ code: "real-code" })),
+      response: mpayResp({ user: { id: "real" } }) });
+    check("exchange 真实响应回填 is_remember 且保留真实用户",
+      JSON.parse(real.result.body).user.id === "real" &&
+      JSON.parse(real.result.body).ext_info.is_remember === true);
+  }
+  // exchange 仅 confirmed 窗口（请求体不含桥 code）
+  {
+    const { result, store } = await runScenario({
+      store: confirmedStore,
+      request: mpayReq("/mpay/api/users/login/qrcode/exchange_token", "{}"),
+      response: mpayResp({}) });
+    check("exchange confirmed 窗口命中", !!result.body &&
+      JSON.parse(store.sky_multi_channel_login_diag).exchangeVia === "confirmed");
+  }
+  // users/* 本地应答
+  {
+    const store = bridgeStore({ bridgeIdentity });
+    const byPath = await runScenario({ store,
+      request: mpayReq("/mpay/api/users/" + bridgeIdentity.uid + "/info") });
+    const payload = JSON.parse(byPath.result.response.body);
+    check("users 路径含桥 uid 本地应答",
+      byPath.result.response.status === 200 &&
+      payload.user.id === bridgeIdentity.uid &&
+      payload.user.login_channel === "netease");
+    const byToken = await runScenario({ store,
+      request: mpayReq("/mpay/api/users/info",
+        JSON.stringify({ token: bridgeIdentity.token })) });
+    check("users 请求体含桥 token 本地应答",
+      JSON.parse(byToken.result.response.body).user.token === bridgeIdentity.token);
+    const realname = await runScenario({ store,
+      request: mpayReq("/mpay/api/users/" + bridgeIdentity.uid + "/realname_status") });
+    const rn = JSON.parse(realname.result.response.body);
+    check("users realname 应答结构", rn.code === 0 && rn.status === 2 &&
+      rn.realname_status === 2 && rn.need_aas === 0 && rn.verify_status === 0 &&
+      rn.user.id === bridgeIdentity.uid);
+    const miss = await runScenario({ store,
+      request: mpayReq("/mpay/api/users/123456/info") });
+    check("users 非桥请求透传", !miss.result.response && !miss.result.body);
+    const exch = await runScenario({ store,
+      request: mpayReq("/mpay/api/users/login/qrcode/exchange_token",
+        JSON.stringify({ uid: bridgeIdentity.uid })) });
+    check("users 本地应答排除 exchange_token", !exch.result.response);
+  }
+  // statusPayload 下发 lastMpayDiag
+  {
+    const diagStore = bridgeStore();
+    diagStore.sky_multi_channel_login_diag =
+      JSON.stringify({ stage: "config", httpStatus: 200 });
+    const { payload } = await panelApi("/api/status", {}, { store: diagStore });
+    check("status 下发 lastMpayDiag",
+      payload.lastMpayDiag && payload.lastMpayDiag.stage === "config");
+  }
+
+  console.log("== 面板补齐：rememberQr / 删空回落 / 按账号检测 ==");
+  {
+    const fresh = await panelApi("/api/status", {});
+    check("rememberQr 默认关", fresh.payload.settings.rememberQr === false);
+    const storedOn = await panelApi("/api/status", {}, { store: seedState() });
+    check("rememberQr 已存开不被覆盖",
+      storedOn.payload.settings.rememberQr === true);
+    const storedEmpty = await panelApi("/api/status", {},
+      { store: seedState({ settings: {} }) });
+    check("rememberQr 缺失字段补默认关",
+      storedEmpty.payload.settings.rememberQr === false);
+  }
+  {
+    const store = seedState({ activeMode: "huawei",
+      accounts: { huawei: [{ id: "huawei:u1", uid: "u1", nick: "华为",
+        cred: { serviceToken: "st-12345678901234567890" }, updatedAt: 1 }],
+        honor_sdk: [{ id: "honor_sdk:u2", uid: "u2", nick: "荣耀",
+          cred: {}, updatedAt: 1 }] },
+      selected: { huawei: "huawei:u1", honor_sdk: "honor_sdk:u2" } });
+    const delOther = await panelApi("/api/account/delete",
+      { channel: "honor_sdk", id: "honor_sdk:u2" }, { store });
+    check("删空非生效渠道不影响 activeMode",
+      delOther.payload.activeMode === "huawei");
+    const delActive = await panelApi("/api/account/delete",
+      { channel: "huawei", id: "huawei:u1" }, { store: delOther.store });
+    check("删空生效渠道回落 ios", delActive.payload.activeMode === "ios" &&
+      JSON.parse(delActive.store.sky_multi_channel_login).activeMode === "ios");
+  }
+  {
+    const store = seedState({ activeMode: "huawei",
+      accounts: { huawei: [
+        { id: "huawei:u1", uid: "u1", nick: "一号",
+          cred: { serviceToken: "st-11111111111111111111" }, updatedAt: 1 },
+        { id: "huawei:u2", uid: "u2", nick: "二号",
+          cred: { serviceToken: "st-22222222222222222222" }, updatedAt: 1 }] },
+      selected: { huawei: "huawei:u1" } });
+    const http = (url) => ({ status: 200, headers: {}, body: supersetBody(url) });
+    const verified = await panelApi("/api/account/verify",
+      { channel: "huawei", id: "huawei:u2" }, { http, store });
+    const saved = JSON.parse(verified.store.sky_multi_channel_login)
+      .accounts.huawei;
+    const summary = verified.payload.payload.channels
+      .filter(c => c.id === "huawei")[0].accounts;
+    check("检测按账号 id 只检测该账号", verified.payload.ok &&
+      verified.payload.verifyStatus === "valid" &&
+      verified.payload.accountId === "huawei:u2" &&
+      saved[1].verifyStatus === "valid" && saved[1].verifyAt > 0 &&
+      !saved[0].verifyStatus &&
+      summary[1].verifyStatus === "valid" && summary[0].verifyStatus === "");
+  }
+  {
+    const store = seedState({ activeMode: "bilibili_sdk",
+      accounts: { bilibili_sdk: [{ id: "bilibili_sdk:u1", uid: "u1",
+        nick: "B站", cred: {}, updatedAt: 1 }] },
+      selected: { bilibili_sdk: "bilibili_sdk:u1" } });
+    const expired = await panelApi("/api/account/verify",
+      { channel: "bilibili_sdk", id: "bilibili_sdk:u1" }, { store });
+    const saved = JSON.parse(expired.store.sky_multi_channel_login)
+      .accounts.bilibili_sdk[0];
+    check("检测凭证失效回显 expired 并持久化", !expired.payload.ok &&
+      expired.payload.verifyStatus === "expired" &&
+      saved.verifyStatus === "expired" && saved.verifyAt > 0);
+    const netStore = seedState({ activeMode: "huawei",
+      accounts: { huawei: [{ id: "huawei:u1", uid: "u1", nick: "华为",
+        cred: { serviceToken: "st-12345678901234567890" }, updatedAt: 1 }] },
+      selected: { huawei: "huawei:u1" } });
+    const net = await panelApi("/api/account/verify",
+      { channel: "huawei", id: "huawei:u1" },
+      { store: netStore, http: () => { throw new Error("网络请求失败: timeout"); } });
+    check("检测网络错误回显 network_error", !net.payload.ok &&
+      net.payload.verifyStatus === "network_error" &&
+      JSON.parse(net.store.sky_multi_channel_login)
+        .accounts.huawei[0].verifyStatus === "network_error");
+  }
+
+
+  console.log("== 1.3.0 原版对齐回归：并发保存 / 原子启用 / 诊断原因 ==");
+  {
+    // 并发：游戏 query 实例先 load（旧快照），面板登录保存后 query 才 save，
+    // 合并式保存不得回滚刚保存的账号与 activeMode。
+    const stale = seedState({ activeMode: "ios" });
+    const loginSaved = JSON.parse(stale.sky_multi_channel_login);
+    loginSaved.activeMode = "huawei";
+    loginSaved.accounts = { huawei: [{ id: "huawei:u1", uid: "u1", nick: "华为",
+      cred: { serviceToken: "st-12345678901234567890" }, updatedAt: 2 }] };
+    loginSaved.selected = { huawei: "huawei:u1" };
+    // 用同一 store 对象模拟两个实例共享持久化：query handler 在 http 侧无回调，
+    // 这里直接验证合并语义：先以旧快照跑 config（写 diag+save），
+    // 但 store 已被登录保存更新时，旧实例 save 不得覆盖 accounts/activeMode。
+    const shared = { sky_multi_channel_login: JSON.stringify(loginSaved) };
+    const cfg = await runScenario({ store: shared,
+      request: mpayReq("/mpay/games/ma75/config"),
+      response: mpayResp({ game: { config: { modules: { login: {} } } } }) });
+    const afterCfg = stateOf(cfg.store);
+    check("并发 save 不覆盖账号与 activeMode",
+      afterCfg.activeMode === "huawei" &&
+      afterCfg.accounts.huawei.length === 1 &&
+      afterCfg.selected.huawei === "huawei:u1");
+    // status 桥诊断
+    const st = await panelApi("/api/status", {}, { store: cfg.store });
+    check("status 下发桥就绪诊断", st.payload.bridge.ready === true &&
+      st.payload.bridge.hasAccount === true && st.payload.bridge.reason === "");
+    const stIos = await panelApi("/api/status", {},
+      { store: seedState({ activeMode: "ios" }) });
+    check("status 桥未就绪原因", stIos.payload.bridge.ready === false &&
+      stIos.payload.bridge.reason.includes("官服"));
+  }
+  {
+    // select 原子启用：同请求设 activeMode 并清 pending，不丢凭证
+    const store = seedState({ activeMode: "ios",
+      accounts: { huawei: [{ id: "huawei:u1", uid: "u1", nick: "华为",
+        cred: { serviceToken: "st-12345678901234567890" }, updatedAt: 1 }] },
+      selected: {},
+      pendingBridgeQr: { uuid: "old", gameId: "ma75", mode: "huawei",
+        createdAt: Date.now() } });
+    const sel = await panelApi("/api/account/select",
+      { channel: "huawei", id: "huawei:u1" }, { store });
+    const savedSel = stateOf(sel.store);
+    check("select 原子启用并清 pending",
+      sel.payload.activeMode === "huawei" &&
+      savedSel.pendingBridgeQr === null &&
+      savedSel.accounts.huawei[0].cred.serviceToken ===
+        "st-12345678901234567890" &&
+      sel.payload.bridge.ready === true);
+    const bad = await panelApi("/api/account/select",
+      { channel: "huawei", id: "huawei:nope" }, { store: sel.store });
+    check("select 不存在账号拒绝且不改模式",
+      bad.payload.ok === false && stateOf(bad.store).activeMode === "huawei");
+    // 切官服清 pending
+    const armed = await runScenario({ store: sel.store,
+      request: mpayReq("/mpay/api/qrcode/create_login?jf_game_id=ma75"),
+      response: mpayResp({ uuid: "uuid-x" }) });
+    check("create_login 武装且带 scanner 提示",
+      stateOf(armed.store).pendingBridgeQr.uuid === "uuid-x" &&
+      JSON.parse(armed.result.body).scanner_guide_text.includes("huawei"));
+    const toIos = await panelApi("/api/mode", { mode: "ios" },
+      { store: armed.store });
+    check("切官服清 pending", stateOf(toIos.store).pendingBridgeQr === null);
+    // query 未武装原因进诊断槽且不写主状态账号
+    const q = await runScenario({ store: toIos.store,
+      request: mpayReq("/mpay/api/qrcode/query?uuid=uuid-x"),
+      response: mpayResp({ qrcode: { status: 0 } }) });
+    const qdiag = JSON.parse(q.store.sky_multi_channel_login_diag);
+    check("query 未确认原因可诊断", !q.result.body &&
+      qdiag.queryConfirmed === false && qdiag.reason.includes("pending") &&
+      stateOf(q.store).accounts.huawei.length === 1);
+    // 全链：重新启用 -> create -> query 确认
+    const reSel = await panelApi("/api/account/select",
+      { channel: "huawei", id: "huawei:u1" }, { store: q.store });
+    const created = await runScenario({ store: reSel.store,
+      request: mpayReq("/mpay/api/qrcode/create_login?jf_game_id=ma75&cv=i5.19.2") });
+    check("全链 create cv 改写", created.result.url.includes("cv=c3.15.0"));
+    const armed2 = await runScenario({ store: created.store,
+      request: mpayReq("/mpay/api/qrcode/create_login?jf_game_id=ma75"),
+      response: mpayResp({ uuid: "uuid-y", query_interval: 5 }) });
+    const queried = await runScenario({ store: armed2.store,
+      request: mpayReq("/mpay/api/qrcode/query?uuid=uuid-y"),
+      response: mpayResp({ qrcode: { status: 0, uuid: "uuid-y" } }) });
+    check("全链 create→query 确认",
+      JSON.parse(queried.result.body).qrcode.status === 2 &&
+      JSON.parse(queried.store.sky_multi_channel_login_diag)
+        .queryConfirmed === true);
+  }
+
+
+  {
+    // 真并发：verify 异步等待期间另一实例保存了荣耀账号并切换生效，
+    // verify 的旧快照 save 不得回滚荣耀账号与 activeMode。
+    const shared = seedState({ activeMode: "huawei",
+      accounts: { huawei: [{ id: "huawei:u1", uid: "u1", nick: "华为",
+        cred: { serviceToken: "st-12345678901234567890" }, updatedAt: 1 }] },
+      selected: { huawei: "huawei:u1" } });
+    const http = (url) => {
+      const cur = JSON.parse(shared.sky_multi_channel_login);
+      cur.activeMode = "honor_sdk";
+      cur.accounts.honor_sdk = [{ id: "honor_sdk:u2", uid: "u2", nick: "荣耀",
+        cred: { unionToken: "ut" }, updatedAt: 2 }];
+      cur.selected.honor_sdk = "honor_sdk:u2";
+      shared.sky_multi_channel_login = JSON.stringify(cur);
+      return { status: 200, headers: {}, body: supersetBody(url) };
+    };
+    const { result, store } = await runScenario({ sharedStore: shared, http,
+      request: panelRequest("/api/account/verify",
+        { channel: "huawei", id: "huawei:u1" }) });
+    const after = stateOf(store);
+    check("真并发旧快照不回滚新账号与模式",
+      after.activeMode === "honor_sdk" &&
+      after.accounts.honor_sdk.length === 1 &&
+      after.accounts.huawei.length === 1 &&
+      after.selected.honor_sdk === "honor_sdk:u2");
+  }
+
+
+  console.log("== 1.4.0 全渠道原版对照回归 ==");
+  {
+    // PWA / 主屏幕
+    const { result } = await runScenario({ request: {
+      url: "https://sky-multi-channel-login.com/?x=1", method: "GET", headers: {} } });
+    const html = result.response.body;
+    check("PWA 主屏幕 meta 与图标", html.includes("apple-mobile-web-app-capable") &&
+      html.includes('apple-mobile-web-app-title" content="Sky Multi-Channel Login"') &&
+      html.includes('theme-color" content="#000000"') &&
+      html.includes("viewport-fit=cover") &&
+      html.includes("apple-touch-icon") && html.includes("data:image/png;base64,") &&
+      html.includes("env(safe-area-inset-top)"));
+    check("面板轮询链式防重入", html.includes("pollOnce") &&
+      html.indexOf("setInterval") < 0);
+  }
+  {
+    // stale channel 修复：ios 真扫网易码残留 huawei
+    const store = seedState({ activeMode: "ios",
+      lastQrChannel: { gameId: "ma75", channel: "netease", createdAt: Date.now() } });
+    const { result } = await runScenario({ store,
+      request: uniSauthRequest(Object.assign({}, baseBody,
+        { login_channel: "huawei", app_channel: "huawei",
+          source_app_channel: "huawei" })) });
+    const b = JSON.parse(result.body || "{}");
+    check("ios stale channel 修复且 platform 不动",
+      b.login_channel === "netease" && b.app_channel === "app_store" &&
+      b.platform === "ios" && b.sdkuid === "netease-uid");
+  }
+  {
+    // 真扫第三方：exchange 捕获 SAUTH -> official uni_sauth 用捕获会话
+    const sauth = { login_channel: "huawei", app_channel: "huawei",
+      sdkuid: "hw-uid", sessionid: "hw-sess", sdk_version: "6.1.0.301",
+      is_unisdk_guest: 0, realname: '{"realname_type":0,"age":22}' };
+    const store = seedState({ activeMode: "official" });
+    const ex = await runScenario({ store,
+      request: { url: "https://service.mkey.163.com/mpay/api/users/login/qrcode/exchange_token?jf_game_id=ma75",
+        method: "POST", headers: {}, body: "{}" },
+      response: { status: 200, headers: {}, body: JSON.stringify({
+        user: { id: "x", login_channel: "huawei",
+          pc_ext_info: { extra_unisdk_data: JSON.stringify(
+            { SAUTH_JSON: JSON.stringify(sauth) }) } },
+        ext_info: {} }) } });
+    check("exchange 真扫捕获 + is_remember 回填",
+      JSON.parse(ex.result.body).ext_info.is_remember === true &&
+      JSON.parse(ex.store.sky_multi_channel_login).lastQrSauth.channel === "huawei");
+    const uni = await runScenario({ store: ex.store,
+      request: uniSauthRequest(baseBody) });
+    const b = JSON.parse(uni.result.body || "{}");
+    check("official 真扫第三方用捕获 SAUTH 改写",
+      b.login_channel === "huawei" && b.sdkuid === "hw-uid" &&
+      b.sessionid === "hw-sess" && b.platform === "ad" &&
+      b.sdk_version === "6.1.0.301");
+    check("捕获 SAUTH 用后清除",
+      !JSON.parse(uni.store.sky_multi_channel_login).lastQrSauth);
+  }
+  {
+    // verify 假阳性：B站 auto.login 失败沿用缓存不算有效
+    const store = seedState({ activeMode: "bilibili_sdk",
+      accounts: { bilibili_sdk: [{ id: "bilibili_sdk:u1", uid: "u1", nick: "B",
+        cred: { uid: "u1", accessKey: "ak" }, updatedAt: 1 }] },
+      selected: { bilibili_sdk: "bilibili_sdk:u1" } });
+    const v = await panelApi("/api/account/verify", { channel: "bilibili_sdk" },
+      { store, http: () => jsonRes({ code: -1 }) });
+    check("verify 缓存兜底判 expired 不假阳性",
+      v.payload.verifyStatus === "expired");
+  }
+  {
+    // 荣耀 errorCode:null 不当错误
+    const http = (url) => {
+      if (url.includes("hnid-drcn.cloud.hihonor.com/DimensionalCode/getqrInfo"))
+        return jsonRes({ qrToken: "t",
+          content: "https://example.invalid/h?qRCode=hq&qrSiteID=1" });
+      if (url.includes("/DimensionalCode/async")) return jsonRes({
+        resultCode: "0", userID: "hu", userAccount: "h@x.invalid",
+        accountType: "0", siteID: "1", code: "hc", riskToken: "r" });
+      if (url.includes("/loginByQrCode")) return { status: 200, headers: {},
+        body: "<Resp><serviceToken>honor-service-token-1234567890</serviceToken>" +
+          "<userID>hu</userID></Resp>" };
+      if (url.includes("/oauth2/v3/silent_token")) return jsonRes({ code: "oc" });
+      if (url.includes("/aggregate/login")) return jsonRes({
+        errorCode: null, loginData: { errorCode: null, data: {
+          unionToken: { openId: "ho", token: "ht" }, displayName: "荣" } } });
+      return jsonRes({});
+    };
+    const started = await panelApi("/api/login/start", { channel: "honor_sdk" }, { http });
+    const polled = await panelApi("/api/login/poll",
+      { channel: "honor_sdk", session: started.payload.session },
+      { http, store: started.store });
+    check("荣耀 errorCode null 正常登录", polled.payload.status === "done");
+  }
+  {
+    // vivo 存量迁移 + 应用宝 id entry 迁移
+    const store = seedState({ activeMode: "nearme_vivo",
+      accounts: { nearme_vivo: [
+        { id: "nearme_vivo:sub1", uid: "sub1", nick: "v",
+          cred: { openId: "main", subOpenId: "sub1" }, updatedAt: 2 },
+        { id: "nearme_vivo:main", uid: "main", nick: "v旧",
+          cred: { openId: "main", subOpenId: "sub0" }, updatedAt: 1 }],
+        myapp: [{ id: "myapp:oid", uid: "oid", nick: "q",
+          cred: { entry: "qq", openid: "oid" }, updatedAt: 1 }] },
+      selected: { nearme_vivo: "nearme_vivo:sub1", myapp: "myapp:oid" } });
+    const st = await panelApi("/api/status", {}, { store });
+    const saved = JSON.parse(st.store.sky_multi_channel_login);
+    // status 不落盘迁移结果时以 payload 账号 id 为准
+    const vivoCh = st.payload.channels.find(c => c.id === "nearme_vivo");
+    const myCh = st.payload.channels.find(c => c.id === "myapp");
+    check("vivo 存量 id 合并迁移", vivoCh.accounts.length === 1 &&
+      vivoCh.accounts[0].uid === "main");
+    check("应用宝 id 带 entry 迁移", myCh.accounts[0].id === "myapp:qq:oid");
+  }
+  {
+    // 4399 回调成功页 + done 标记 + 旧凭证保留
+    const store = seedState({ activeMode: "4399com",
+      accounts: { "4399com": [{ id: "4399com:u9", uid: "u9", nick: "旧",
+        cred: { uid: "u9", accessToken: "old-at", refreshToken: "old-rt" },
+        updatedAt: 1 }] },
+      selected: { "4399com": "4399com:u9" } });
+    const cb = await runScenario({ store,
+      request: { url: "https://m.4399api.com/openapi/oauth-callback.html",
+        method: "GET", headers: {} },
+      response: { status: 200, headers: {}, body: JSON.stringify({
+        code: "100", result: { uid: "u9", state: "s1" } }) } });
+    const after = JSON.parse(cb.store.sky_multi_channel_login);
+    check("4399 回调成功页自动回控制台（response 阶段形态）",
+      cb.result.status === 200 && !cb.result.response &&
+      cb.result.body.includes("sky-multi-channel-login.com") &&
+      cb.result.body.includes("refresh") &&
+      Number(cb.result.headers["Content-Length"]) ===
+        Buffer.byteLength(cb.result.body));
+    check("4399 缺 token 保留旧凭证",
+      after.accounts["4399com"][0].cred.accessToken === "old-at");
+    const polled = await panelApi("/api/login/poll",
+      { channel: "4399com", session: {} }, { store: cb.store });
+    check("回调 done 标记 poll 返回 done", polled.payload.status === "done");
+  }
+  {
+    // 233 明文回退：combine check 返回明文 JSON 也能续期
+    const store = m233SeedStore({ activeMode: "m233",
+      accounts: { m233: [{ id: "m233:uuid1", uid: "uuid1", nick: "233",
+        cred: { accessToken: "access", refreshToken: "refresh",
+          accessTokenExpiresAt: Date.now() + 3600000, uuid: "uuid1",
+          sessionId: "old", combineToken: "combine", age: 20 }, updatedAt: 1 }] },
+      selected: { m233: "m233:uuid1" } });
+    const http = (url) => url.includes("/combine/auth/v2/account/check")
+      ? { status: 200, headers: { "Ed-Version": "ao",
+            "Content-Type": "text/plain; charset=utf-8" },
+          body: JSON.stringify({ code: 200, data: { combineToken: "c2",
+            myInfo: { uuid: "uuid1", sessionId: "new", age: 20 } } }) }
+      : jsonRes({ code: 200, data: {} });
+    const v = await panelApi("/api/account/verify", { channel: "m233" },
+      { http, store });
+    check("233 解密失败明文回退续期", v.payload.ok);
+  }
+  {
+    // 九游 si.apply 失败降级：发短信仍继续
+    const seen = [];
+    const http = ucMock({
+      "si.apply": () => ({ state: { code: 0, msg: "si fail" }, data: {} }),
+      "unifiedAccount.sendSmsCode": () => ({ state: { code: 1, msg: "ok" }, data: {} })
+    }, seen);
+    const started = await panelApi("/api/login/start",
+      { channel: "uc_platform", phone: "13800000000" },
+      { http, store: ucSeedStore() });
+    check("九游 si 失败带空 si 继续发短信", started.payload.ok &&
+      started.payload.kind === "sms");
+  }
+  {
+    // 覆写规则覆盖检查
+    const ov = fs.readFileSync(path.join(__dirname, "..",
+      "sky-multi-channel-login.stoverride"), "utf8");
+    const matches = [...ov.matchAll(/- match: (.+)/g)].map(m => m[1]);
+    const names = [...ov.matchAll(/name: (\S+)/g)].map(m => m[1]);
+    check("覆写 12 条规则 name 全为 provider 名且无 per-rule script",
+      matches.length === 12 &&
+      names.filter(n => n === "sky-multi-channel-login").length >= 12 &&
+      !/^\s{6}script:/m.test(ov));
+    check("覆写版本 1.6.2、同域脚本地址、interval 21600 与面板 query 入口",
+      ov.includes("version: 1.6.2") &&
+      ov.includes("url: https://axing817.github.io/sky-multi-channel-login/sky-multi-channel-login.js") &&
+      !ov.includes("raw.githubusercontent") &&
+      ov.includes("interval: 21600") &&
+      !ov.includes("muse.ai") && ov.includes("(?:[/?].*)?$") &&
+      ov.includes("require-body: false"));
+    const mitm = ov.split("mitm:")[1].split("force-http-engine:")[0];
+    check("MITM 7 域名不含 OPPO/快手",
+      (mitm.match(/- /g) || []).length === 7 &&
+      mitm.includes("axing817.github.io") &&
+      !mitm.includes("heytap") && !mitm.includes("kuaishou"));
+  }
+  {
+    // 面板与更新同域：面板正则只认根路径与 /api/，静态文件不拦截
+    const ov = fs.readFileSync(path.join(__dirname, "..",
+      "sky-multi-channel-login.stoverride"), "utf8");
+    const pat = [...ov.matchAll(/- match: (.+)/g)].map(m => m[1].trim())[1];
+    const re = new RegExp(pat);
+    const base = "https://axing817.github.io/sky-multi-channel-login";
+    check("面板正则匹配面板与 api、不匹配同域静态文件",
+      re.test(base) && re.test(base + "/") && re.test(base + "/?x=1") &&
+      re.test(base + "/api/status") &&
+      re.test("https://mgbsdk.matrix.netease.com/netease-panel") &&
+      re.test("https://mgbsdk.matrix.netease.com/sky-multi-channel-login/api/status") &&
+      !re.test(base + "/sky-multi-channel-login.js") &&
+      !re.test(base + "/sky-multi-channel-login.stoverride") &&
+      !re.test(base + "/sky-multi-channel-login.plugin") &&
+      !re.test(base + "/sky-multi-channel-login.sgmodule") &&
+      !re.test(base + "/README.md") && !re.test(base + "/index.html"));
+    // 脚本内判定双保险：旧规则误送静态文件进来也直接放行
+    const dl = await runScenario({ request: {
+      url: base + "/sky-multi-channel-login.js", method: "GET", headers: {} } });
+    check("同域脚本下载请求脚本内放行",
+      Object.keys(dl.result).length === 0);
+    const panel = await runScenario({ request: {
+      url: base + "/", method: "GET", headers: {} } });
+    check("同域面板根路径仍本地应答",
+      panel.result.response && panel.result.response.status === 200 &&
+      panel.result.response.body.includes("Sky Multi-Channel Login"));
+  }
+  {
+    // 渠道瓷砖副标：无账号显示「未登录」，未实测渠道追加「· 未实测」
+    check("渠道瓷砖无账号副标未登录",
+      SCRIPT.includes('("未登录"+(c.tested?"":" · 未实测"))') &&
+      SCRIPT.includes('active?"生效中"'));
+  }
+  {
+    // QQ JS 转义解码存在且 ptuiCB 双引号形态
+    check("QQ ptuiCB 转义解码", SCRIPT.includes("chB_decodeJsEscapes") &&
+      SCRIPT.includes("\\\\x") && SCRIPT.includes("\\\\u"));
+  }
+
+
+  {
+    // 三平台（Loon / Shadowrocket）环境：面板、状态、华为秒登武装链、规则文件
+    for (const platform of ["loon", "shadowrocket"]) {
+      const label = platform === "loon" ? "Loon" : "小火箭";
+      const panel = await runScenario({ platform,
+        request: { url: "https://sky-multi-channel-login.com/",
+          method: "GET", headers: {} } });
+      const html = panel.result.response && panel.result.response.body;
+      check(label + " 面板本地应答形态与 Content-Length",
+        panel.result.response.status === 200 && !!html &&
+        html.includes("Sky Multi-Channel Login") &&
+        Number(panel.result.response.headers["Content-Length"]) ===
+          Buffer.byteLength(html));
+      const scriptMatch = html.match(/<script>([\s\S]*)<\/script>/);
+      let panelJsOk = false;
+      try { new vm.Script(scriptMatch[1]); panelJsOk = true; } catch (e) {}
+      check(label + " 面板 JS 可解析", panelJsOk);
+
+      const st = await runScenario({ platform, store: bridgeStore(),
+        request: panelRequest("/api/status", {}) });
+      const payload = JSON.parse(st.result.response.body);
+      check(label + " 状态接口平台标识与桥就绪",
+        payload.ok && payload.platform === platform &&
+        payload.bridge.ready === true);
+
+      // 华为秒登武装链：create_login response 武装 -> query 伪造确认
+      const created = await runScenario({ platform, store: bridgeStore(),
+        request: mpayReq("/mpay/api/qrcode/create_login?jf_game_id=ma75&cv=c3.15.0"),
+        response: mpayResp({ uuid: "uuid-" + platform, query_interval: 5 }) });
+      const pending = stateOf(created.store).pendingBridgeQr;
+      check(label + " create_login 武装 pending",
+        !!pending && pending.uuid === "uuid-" + platform &&
+        pending.mode === "huawei");
+      const queried = await runScenario({ platform, store: created.store,
+        request: mpayReq("/mpay/api/qrcode/query?uuid=uuid-" + platform),
+        response: mpayResp({ qrcode: { status: 0 } }) });
+      const qdata = JSON.parse(queried.result.body);
+      check(label + " query 伪造确认",
+        qdata.qrcode.status === 2 && qdata.qrcode.valid === 1 &&
+        qdata.login_info.code === "netease_qr_bridge_uuid-" + platform);
+
+      // $httpClient timeout 单位：Loon 毫秒 / 小火箭秒（经华为登录启动触发）
+      const seen = [];
+      await runScenario({ platform,
+        request: panelRequest("/api/login/start", { channel: "huawei" }),
+        http: (url, method, req) => { seen.push(req);
+          return { status: 200, headers: {}, body: supersetBody(url) }; } });
+      check(label + " httpClient timeout 单位",
+        seen.length > 0 && seen.every(r => platform === "loon"
+          ? r.timeout >= 1000 : r.timeout <= 60),
+        JSON.stringify(seen.map(r => r.timeout)));
+
+      // 旁路头请求直接放行防重入
+      const bypass = await runScenario({ platform, store: bridgeStore(),
+        request: { url: "https://mgbsdk.matrix.netease.com/ma75/sdk/uni_sauth",
+          method: "POST", headers: { "X-Sky-Login-Bypass": "1" },
+          body: "{}" } });
+      check(label + " 旁路头放行", Object.keys(bypass.result).length === 0);
+    }
+    // 插件/模块规则与 Stash 覆写一一对应
+    const plugin = fs.readFileSync(path.join(__dirname, "..",
+      "sky-multi-channel-login.plugin"), "utf8");
+    const sgmod = fs.readFileSync(path.join(__dirname, "..",
+      "sky-multi-channel-login.sgmodule"), "utf8");
+    const ov2 = fs.readFileSync(path.join(__dirname, "..",
+      "sky-multi-channel-login.stoverride"), "utf8");
+    const ovMatches = [...ov2.matchAll(/- match: (.+)/g)].map(m => m[1].trim());
+    const pluginRules = plugin.split("\n").filter(l => l.startsWith("http-"));
+    const srRules = sgmod.split("\n").filter(l => l.startsWith("sky-"));
+    check("Loon 插件 12 条规则与覆写对应",
+      pluginRules.length === 12 &&
+      ovMatches.every(pat => plugin.includes(pat.replace(/\//g, "\\/"))) &&
+      plugin.includes('argument="platform=loon"') &&
+      (plugin.match(/https:\/\/axing817\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js/g) || []).length === 12 && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
+    check("小火箭模块 12 条规则与覆写对应",
+      srRules.length === 12 &&
+      ovMatches.every(pat => sgmod.includes("pattern=" + pat + ",")) &&
+      sgmod.includes("argument=platform=shadowrocket") &&
+      (sgmod.match(/https:\/\/axing817\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js/g) || []).length === 12 && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
+    const hosts6 = ["sky-multi-channel-login.com",
+      "mgbsdk.matrix.netease.com", "axing817.github.io",
+      "mgb-g37.unisdk.netease.com",
+      "service.mkey.163.com", "m.4399api.com", "joint.vivo.com.cn"];
+    check("两平台 MITM 7 域名一致不扩大",
+      hosts6.every(h => plugin.includes(h) && sgmod.includes(h)) &&
+      !plugin.includes("heytap") && !sgmod.includes("heytap") &&
+      !plugin.includes("kuaishou") && !sgmod.includes("kuaishou") &&
+      sgmod.includes("hostname = %APPEND%"));
+  }
+
+  {
+    // ProxyPin 环境：onRequest/onResponse + File 落盘 + fetch 垫片
+    const ppFiles = new Map();
+    const makePpSandbox = () => {
+      const sandbox = {
+        console, setTimeout, clearTimeout,
+        File: (path) => ({
+          exists: async () => ppFiles.has(path),
+          create: async () => { if (!ppFiles.has(path)) ppFiles.set(path, ""); },
+          readAsString: async () => ppFiles.get(path) || "",
+          writeAsString: async (text) => { ppFiles.set(path, String(text)); }
+        }),
+        getApplicationSupportDirectory: async () => "/app-support",
+        fetch: async (url) => ({
+          status: 200,
+          headers: {},
+          text: async () => supersetBody(String(url))
+        })
+      };
+      sandbox.globalThis = sandbox;
+      vm.createContext(sandbox);
+      vm.runInContext(SCRIPT, sandbox,
+        { filename: "sky-multi-channel-login.js" });
+      return sandbox;
+    };
+    const pp = makePpSandbox();
+    check("ProxyPin onRequest/onResponse 已注册",
+      typeof pp.onRequest === "function" &&
+      typeof pp.onResponse === "function");
+    const ppCtx = { session: {} };
+    // 面板 GET：请求放行上游，响应阶段替换为本地 HTML
+    const panelReq = { method: "GET", host: "mgbsdk.matrix.netease.com",
+      path: "/sky-multi-channel-login", queries: {}, headers: {}, body: "" };
+    await pp.onRequest(ppCtx, panelReq);
+    const panelResp = { statusCode: 404, headers: {}, body: "not found" };
+    await pp.onResponse(ppCtx, panelReq, panelResp);
+    check("ProxyPin 面板本地应答替换上游响应",
+      panelResp.statusCode === 200 &&
+      panelResp.body.includes("Sky Multi-Channel Login") &&
+      Number(panelResp.headers["Content-Length"]) ===
+        Buffer.byteLength(panelResp.body));
+    // 面板 API POST：请求体中和，响应阶段返回状态 JSON 且平台标识正确
+    const statusReq = { method: "POST", host: "mgbsdk.matrix.netease.com",
+      path: "/sky-multi-channel-login/api/status", queries: {},
+      headers: { "Content-Type": "application/json" }, body: "{}" };
+    await pp.onRequest(ppCtx, statusReq);
+    const statusResp = { statusCode: 404, headers: {}, body: "not found" };
+    await pp.onResponse(ppCtx, statusReq, statusResp);
+    const statusPayload = JSON.parse(statusResp.body);
+    check("ProxyPin 状态接口平台标识",
+      statusPayload.ok && statusPayload.platform === "proxypin");
+    const settingsReq = { method: "POST", host: "mgbsdk.matrix.netease.com",
+      path: "/sky-multi-channel-login/api/settings", queries: {},
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rememberQr: false }) };
+    await pp.onRequest(ppCtx, settingsReq);
+    const settingsResp = { statusCode: 404, headers: {}, body: "not found" };
+    await pp.onResponse(ppCtx, settingsReq, settingsResp);
+    check("ProxyPin 状态已落盘文件",
+      [...ppFiles.values()].some((v) =>
+        v.includes("sky_multi_channel_login")));
+    // 华为秒登武装链：预置桥就绪状态文件，create_login 武装 -> query 确认
+    ppFiles.clear();
+    ppFiles.set("/app-support/sky_multi_channel_login_store.json",
+      JSON.stringify(bridgeStore()));
+    const pp2 = makePpSandbox();
+    const ppCtx2 = { session: {} };
+    const createReq = { method: "POST", host: "service.mkey.163.com",
+      path: "/mpay/api/qrcode/create_login",
+      queries: { jf_game_id: "ma75", cv: "c3.15.0" }, headers: {}, body: "{}" };
+    await pp2.onRequest(ppCtx2, createReq);
+    const createResp = { statusCode: 200, headers: {},
+      body: JSON.stringify({ uuid: "uuid-proxypin", query_interval: 5 }) };
+    await pp2.onResponse(ppCtx2, createReq, createResp);
+    const queryReq = { method: "POST", host: "service.mkey.163.com",
+      path: "/mpay/api/qrcode/query",
+      queries: { uuid: "uuid-proxypin" }, headers: {}, body: "{}" };
+    await pp2.onRequest(ppCtx2, queryReq);
+    const queryResp = { statusCode: 200, headers: {},
+      body: JSON.stringify({ qrcode: { status: 0 } }) };
+    await pp2.onResponse(ppCtx2, queryReq, queryResp);
+    const ppQuery = JSON.parse(queryResp.body);
+    check("ProxyPin 华为 query 伪造确认",
+      ppQuery.qrcode && ppQuery.qrcode.status === 2);
+    check("ProxyPin 配置文件已移除（只保留三平台）",
+      !fs.existsSync(path.join(__dirname, "..",
+        "sky-multi-channel-login.proxypin.json")));
+  }
+
+  console.log("\n通过 " + passed + " / " + (passed + failed));
+  process.exit(failed ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });
