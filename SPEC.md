@@ -2,7 +2,7 @@
 
 > 光遇全渠道登入器（自研净室重写版）规格书
 > 版本：v0.1（2026-12-28）
-> 形态：Stash 覆写（.stoverride）+ 单个 JS 脚本，控制台唯一入口 https://axing817.github.io/sky-multi-channel-login/
+> 形态：Stash 覆写（.stoverride）+ 单个 JS 脚本，控制台唯一入口 https://beisuye.github.io/sky-multi-channel-login/
 
 ## 0. 文档定位与净室原则
 
@@ -105,7 +105,7 @@ iOS 版《光·遇》客户端内置网易 UniSDK 登录组件。登录时客户
 
 两份列表保持一致，只列必需域名，不做全局解密：
 
-- `axing817.github.io`（控制台唯一入口；仅代理开启时是控制台，关闭后是 GitHub Pages 占位页，不得在其中填账号）
+- `beisuye.github.io`（控制台唯一入口；仅代理开启时是控制台，关闭后是 GitHub Pages 占位页，不得在其中填账号）
 - `mgbsdk.matrix.netease.com`、`mgb-g37.unisdk.netease.com`（网易 UniSDK 鉴权；`mgb-*` 子域按游戏分配，光遇实际命中的子域待真机验证，现版列的是 g37）
 - `service.mkey.163.com`（网易 MPay 扫码登录）
 - `m.4399api.com`（4399 回调捕获）
@@ -662,10 +662,10 @@ tests 含 ProxyPin mock：onRequest/onResponse 注册、面板本地应答替换
 
 `sky-multi-channel-login.com` 未注册无上游，ProxyPin 无法本地应答。
 改用 GitHub Pages 占位页作真实上游：公开仓库
-`AXING817/sky-multi-channel-login` 只放占位 `index.html`（不含脚本源码，
+`BeiSuYe/sky-multi-channel-login` 只放占位 `index.html`（不含脚本源码，
 遵守代码不公开），统一入口
-`https://axing817.github.io/sky-multi-channel-login/`。
-四平台面板规则与 MITM 均增加 `axing817.github.io`（MITM 6→7 域名），
+`https://beisuye.github.io/sky-multi-channel-login/`。
+四平台面板规则与 MITM 均增加 `beisuye.github.io`（MITM 6→7 域名），
 面板路径仍为 `/sky-multi-channel-login` 前缀剥离；ProxyPin 规则 regex
 增加该面板路径，本地应答暂存替换机制不变，API 请求体发往 GitHub 前
 已中和为 `{}`。（1.6.8 起 `.com` 入口与 mgbsdk 退路入口已删除，面板只保留 github.io 唯一入口，三平台 MITM 7→6 域名、规则 12→11 条。）

@@ -1,7 +1,7 @@
 /*
  * Sky Multi-Channel Login — 光遇全渠道登入器（自研净室重写版）
  * 形态：Stash / Loon / Shadowrocket / ProxyPin 四平台共用单文件脚本（平台适配层见下）。
- * 控制台入口 https://axing817.github.io/sky-multi-channel-login/
+ * 控制台入口 https://beisuye.github.io/sky-multi-channel-login/
  * （唯一入口，GitHub Pages 同域托管面板与更新文件）
  * 只做《光·遇》(ma75)：iOS 官服 / 安卓官服 / 华为 / 荣耀 / vivo / B站 /
  * 4399 / 九游 UC / 233乐园 / 应用宝(微信/QQ)。
@@ -11,7 +11,7 @@
  */
 "use strict";
 
-var VERSION = "1.6.8";
+var VERSION = "1.6.9";
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
@@ -20,7 +20,7 @@ var PLAN_KEY = "sky_multi_channel_login_plan_" + GAME_ID;
 var DIAG_KEY = "sky_multi_channel_login_diag";
 var EXCH_KEY = "sky_multi_channel_login_bridge_exch";
 var PANEL_PATHS = ["/sky-multi-channel-login"];
-var MITM_HOSTS = ["mgbsdk.matrix.netease.com", "axing817.github.io",
+var MITM_HOSTS = ["mgbsdk.matrix.netease.com", "beisuye.github.io",
   "mgb-g37.unisdk.netease.com", "service.mkey.163.com", "m.4399api.com",
   "joint.vivo.com.cn"];
 
@@ -5741,7 +5741,7 @@ function renderPanelHtml() {
 '</style></head><body>',
 "<div class=\"topbar\"><div><h1>Sky Multi-Channel Login</h1>",
 "<div class=\"sub\">光·遇多渠道登入器</div></div>",
-"<a class=\"ghbtn\" href=\"https://github.com/AXING817/sky-multi-channel-login\" target=\"_blank\" rel=\"noopener\">GitHub ↗</a></div>",
+"<a class=\"ghbtn\" href=\"https://github.com/BeiSuYe/sky-multi-channel-login\" target=\"_blank\" rel=\"noopener\">GitHub ↗</a></div>",
 "<div class=\"gamerow\"><span class=\"gamepill\">光·遇<span class=\"gbadge\" id=\"gameBadge\" style=\"display:none\"></span></span></div>",
 "<div class=\"card\"><div class=\"officialgrid\">",
 "<button class=\"offcell\" id=\"offIos\" data-official=\"ios\"><span>官服 iOS</span><span class=\"sw\">切换</span></button>",
@@ -5771,7 +5771,7 @@ function renderPanelHtml() {
 "<button class=\"btn\" id=\"refreshBtn\">刷新</button></div></div>",
 '<div class="foot">切换账号或模式后，需在游戏内重新登录或重开游戏才会生效<br>',
 'Sky Multi-Channel Login v' + VERSION + ' · 凭证只保存在本机<br>',
-'<a href="https://axing817.github.io/sky-multi-channel-login/README.md" target="_blank" rel="noopener">查看更新</a></div>',
+'<a href="https://beisuye.github.io/sky-multi-channel-login/README.md" target="_blank" rel="noopener">查看更新</a></div>',
 '<div id="toast"></div>',
 '<script>',
 'var PREFIX=location.pathname;',
@@ -6413,12 +6413,12 @@ function handleChannelCallback(channelId, req, resp) {
           { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
           "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">" +
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">" +
-            "<meta http-equiv=\"refresh\" content=\"1.2;url=https://axing817.github.io/sky-multi-channel-login/\">" +
+            "<meta http-equiv=\"refresh\" content=\"1.2;url=https://beisuye.github.io/sky-multi-channel-login/\">" +
             "<title>登录成功</title></head>" +
             "<body style=\"background:#000;color:#f5f5f5;font-family:-apple-system,sans-serif;padding:24px\">" +
             "<h2>" + htmlEscape(adapter.name) + " 登录成功</h2>" +
             "<p style=\"color:#8a8a8a\">账号已保存，正在回控制台…</p>" +
-            "<p><a style=\"color:#22c55e\" href=\"https://axing817.github.io/sky-multi-channel-login/\">打开控制台</a></p>" +
+            "<p><a style=\"color:#22c55e\" href=\"https://beisuye.github.io/sky-multi-channel-login/\">打开控制台</a></p>" +
             "</body></html>");
         return;
       }
@@ -6455,7 +6455,7 @@ function handleChannelCallback(channelId, req, resp) {
             "<body style=\"background:#000;color:#f5f5f5;font-family:-apple-system,sans-serif;padding:24px\">" +
             "<h2>vivo 登录未确认</h2><p style=\"color:#8a8a8a\">" +
             htmlEscape(err.detail || "小号列表获取失败") +
-            "</p><p><a style=\"color:#22c55e\" href=\"https://axing817.github.io/sky-multi-channel-login/\">回控制台重试</a></p>" +
+            "</p><p><a style=\"color:#22c55e\" href=\"https://beisuye.github.io/sky-multi-channel-login/\">回控制台重试</a></p>" +
             "</body></html>");
         return;
       }
@@ -6811,7 +6811,7 @@ function isPanelRequest(urlInfo) {
   // 面板唯一入口 github.io，只认面板根路径与 /api/ 前缀；同域静态
   // 文件（脚本/规则/README 等更新下载）直接放行，避免自动拉取被
   // 面板规则拦截替换。mgbsdk 域名只作游戏登录拦截，不再是面板入口。
-  if (urlInfo.host !== "axing817.github.io") return false;
+  if (urlInfo.host !== "beisuye.github.io") return false;
   return PANEL_PATHS.some(function (p) {
     return urlInfo.path === p || urlInfo.path === p + "/" ||
       urlInfo.path.indexOf(p + "/api/") === 0;

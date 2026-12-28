@@ -1,31 +1,31 @@
 name: Sky Multi-Channel Login
-desc: 光·遇全渠道登入器（自研版）：iOS 官服 / 安卓官服 / 华为 / 荣耀 / vivo / B站 / 4399 / 九游 / 233乐园 / 应用宝。控制台入口 https://axing817.github.io/sky-multi-channel-login/（唯一入口，需 Stash 开启）。OPPO/快手不在自研渠道范围内，故无对应规则与 MITM 域名（有意排除，不扩大拦截面）
-version: 1.6.8
-openUrl: https://axing817.github.io/sky-multi-channel-login/
+desc: 光·遇全渠道登入器（自研版）：iOS 官服 / 安卓官服 / 华为 / 荣耀 / vivo / B站 / 4399 / 九游 / 233乐园 / 应用宝。控制台入口 https://beisuye.github.io/sky-multi-channel-login/（唯一入口，需 Stash 开启）。OPPO/快手不在自研渠道范围内，故无对应规则与 MITM 域名（有意排除，不扩大拦截面）
+version: 1.6.9
+openUrl: https://beisuye.github.io/sky-multi-channel-login/
 
 script-providers:
   sky-multi-channel-login:
-    url: https://axing817.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.6.8
+    url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.6.9
     interval: 3600
 
 http:
   mitm:
     - mgbsdk.matrix.netease.com
-    - axing817.github.io
+    - beisuye.github.io
     - mgb-g37.unisdk.netease.com
     - service.mkey.163.com
     - m.4399api.com
     - joint.vivo.com.cn
   force-http-engine:
     - mgbsdk.matrix.netease.com
-    - axing817.github.io
+    - beisuye.github.io
     - mgb-g37.unisdk.netease.com
     - service.mkey.163.com
     - m.4399api.com
     - joint.vivo.com.cn
   script:
     # 控制台面板与 API（唯一入口 github.io）
-    - match: ^https://axing817\.github\.io/sky-multi-channel-login(?:/?(?:\?.*)?|/api/.*)?$
+    - match: ^https://beisuye\.github\.io/sky-multi-channel-login(?:/?(?:\?.*)?|/api/.*)?$
       name: sky-multi-channel-login
       type: request
       require-body: true
