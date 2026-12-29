@@ -1,8 +1,8 @@
 # Sky Multi-Channel Login 机制拆解与架构规格
 
 > 光遇全渠道登入器（自研净室重写版）规格书
-> 当前发布版本：1.7.0（以仓库根目录 `version.json` 为准；脚本 `VERSION`、三平台规则文件版本与脚本 URL 查询串、README 版本行与更新记录须同值。版本号只在大改动时升级，小修改不升版；本文档修订本身不升版本号）
-> 形态：Stash（.stoverride）/ Loon（.plugin）/ Shadowrocket（.sgmodule）三平台共用同一份脚本 `sky-multi-channel-login.js`，核心登录逻辑不分叉，平台差异收敛在脚本适配层；控制台唯一入口 https://beisuye.github.io/sky-multi-channel-login/ ；不越狱、不改 IPA、不重签名。
+> 当前发布版本：1.8.0（以仓库根目录 `version.json` 为准；脚本 `VERSION`、三平台规则文件版本与脚本 URL 查询串、README 版本行与更新记录须同值。版本号只在大改动时升级，小修改不升版；本文档修订本身不升版本号）
+> 形态：Stash（.stoverride）/ Loon（.plugin）/ Shadowrocket（.sgmodule）/ ProxyPin（.proxypin.json）四平台共用同一份脚本 `sky-multi-channel-login.js`，核心登录逻辑不分叉，平台差异收敛在脚本适配层；控制台唯一入口 https://beisuye.github.io/sky-multi-channel-login/ ；不越狱、不改 IPA、不重签名。
 > 托管：公开仓库 `BeiSuYe/sky-multi-channel-login` 与 GitHub Pages 同域托管面板 `index.html`、脚本、三平台规则文件与 `version.json`；私有备份仓库同步备份，不作为对外分发入口。用户导入一次后经订阅刷新自动拉取脚本更新，面板「检查更新」为手动触发（见 3.3、8.3、20.6）。
 
 ## 0. 文档定位与净室原则
@@ -630,24 +630,31 @@ Loon 需开 MITM、脚本、重写开关并生成证书在 iOS 完全信任；�
 create_login 武装 → query 伪造确认、timeout 单位、旁路放行、规则与
 覆写一一对应。真机状态：Stash 华为秒登已跑通；Loon 控制台已真机打开、华为登录待验证；Shadowrocket 尚未真机验证。待真机项：Loon/小火箭华为登录与秒登、证书信任后 MITM 是否生效。
 
-## 19. ProxyPin（历史记录，已放弃）
+## 19. ProxyPin 端（1.8.0 恢复正式支持）
 
-> 本节为历史记录：ProxyPin 曾在 1.5.0–1.5.2 作为实验端与 Stash / Loon / Shadowrocket 共用同一份脚本，1.5.3 起已移除，现行口径为三平台（Stash / Loon / Shadowrocket）。仓库不再提供 ProxyPin 规则文件，README 不再包含其安装说明，不得据本节宣称支持 ProxyPin，也不要再为其做修复或真机验收（20 节同步原版时亦明确不做 ProxyPin 修复）。
-> 脚本内残留的 ProxyPin 平台检测与适配分支按塑的决定保留休眠：不交付、不宣传、不据此恢复支持；后续若清理，须同步本节与发布一致性测试。脚本头部注释的平台表述以三平台为准。
+> ProxyPin 曾在 1.5.0–1.5.2 作为实验端、1.5.3 移除；1.8.0 起按塑的决定恢复正式支持，四平台口径。分发文件 `sky-multi-channel-login.proxypin.json`：JSON 数组单条脚本对象 `{enabled, name, url, remoteUrl, script}`，`url` 为窄匹配列表（面板、uni_sauth、MPay、4399/vivo 回调，与三平台 11 条规则/6 个 MITM 域名等价），`remoteUrl` 指向同域脚本 `?v=1.8.0`，`script` 内嵌同版完整脚本作兜底。导入方式：ProxyPin 脚本管理页导入该文件 URL 并启用，只启用一个平台。
 
-历史要点（供追溯，不再维护）：
+### 19.1 断网问题与直通原则（1.8.0）
 
-- ProxyPin 脚本 API 与三平台不同源（`onRequest`/`onResponse` 返回修改后对象、请求阶段不能本地应答、无 `$persistentStore`/`$httpClient`/`$done`，靠 `fetch` 与沙盒文件垫适配层），核心登录逻辑当时不分叉。
-- 当时的分发文件为 `sky-multi-channel-login.proxypin.json`（单条规则内嵌完整脚本），1.5.3 移除后仓库根目录已无此文件。
-- 当时的控制台入口演进：先用 mgbsdk 路径作真实上游，1.5.1 改用 GitHub Pages 入口 `https://beisuye.github.io/sky-multi-channel-login/`；该入口现为三平台唯一入口，面板、脚本、规则文件与 `version.json` 同域托管（见 3.3、8.3），1.6.8 起 `.com` 与 mgbsdk 退路入口已删除。
-- 历史安全注意：ProxyPin 默认根证书与私钥曾全网共享且已公开，当时要求先重新生成根证书再安装信任；此为历史背景，现行三平台一律使用本机独立生成的 CA（见 9.2 与 README）。
-- tests 中如仍有 ProxyPin mock，属休眠代码的回归保护，不代表交付支持。
+反馈「开启 ProxyPin 后其他软件都没有网络」的根因判断：ProxyPin 是全设备代理，所有 App 流量都经它；旧适配层对每个进入脚本的请求都先读存储、再进全局串行队列跑核心逻辑（核心最长等 30 秒），规则匹配一旦过宽或用户手填全匹配，全部请求被串行拖住，表现为其他软件无网络；异常若在适配层抛出，按 ProxyPin 约定 onRequest 返回 None 即中断请求，也会放大为断网。修复三条：
+
+- 配置层收窄：`url` 只匹配目标域名路径，绝不全匹配；ProxyPin 域名过滤只拦截必需流量。
+- 脚本层第二道防线：适配层入口 `ppIsTargetRequest` 先判定，只有面板/uni_sauth/MPay/4399/vivo 回调进入核心；非目标请求零处理原样返回，不读存储、不进队列。脚本自请求带旁路头，入口直接放行防重入死等。
+- 异常放行：onRequest/onResponse 全程兜底，任何异常返回原请求/响应，绝不中断流量。本地应答暂存改按「方法+URL」键排队，避免并发请求串扰替换。
+
+### 19.2 适配层要点
+
+- API 与三平台不同源：`onRequest(context, request)`/`onResponse(context, request, response)` 返回修改后对象，请求阶段不能直接本地应答；无 `$persistentStore`/`$httpClient`/`$done`，靠 `fetch`、File、getApplicationSupportDirectory 与 context.session 垫适配层，核心登录逻辑不分叉。
+- 存储：context.session 同步缓存 + 应用支持目录 `sky_multi_channel_login_store.json` 落盘，凭证只存本机 ProxyPin 沙盒，四平台独立、不互通。
+- 本地应答：请求阶段暂存结果、请求体中和为 `{}` 放行真实上游（面板入口 github.io 有真实上游），响应阶段按请求键取暂存整体替换。
+- 安全：ProxyPin 默认根证书与私钥曾全网共享，必须本机重新生成根证书再安装信任，严禁直接信任默认证书；不要导入来源不明的转发配置。
+- 真机状态：待塑真机验证（开启后其他软件联网、面板打开、一个渠道登录秒登），未实测前不宣称已通过。
 
 ## 20. 同步原版 v2.1.3（1.7.0）
 
 同步范围：原版 Naptila/netease-android v2.1.0–v2.1.3 中与光遇相关的
 机制改动，逐函数对照、用自研代码表达，不整段复制原文。明确不做：
-OPPO 扫码（光遇无此渠道）、ProxyPin 修复（已放弃）、暗色跟随系统
+OPPO 扫码（光遇无此渠道）、暗色跟随系统
 （保持固定暗色黑绿）、其他游戏。华为已通路径回归保护（登录/秒登
 逻辑与文案外不变）。
 
@@ -741,3 +748,7 @@ vivo 扫码全链（生成/扫码/确认/union/秒登）、九游 214 自动选�
 小号下拉切号及两级续期、荣耀 1301 确认授权、切回标签页补轮询
 手感、检查更新在代理开启/关闭两种状态下的结果。华为登录与秒登
 回归确认不受影响。
+
+## 21. ProxyPin 恢复支持（1.8.0）
+
+见第 19 节。四平台口径统一，版本号升 1.8.0（新增平台属大改动）：脚本 VERSION、version.json、四平台规则版本与脚本 URL 查询串 `?v=1.8.0`、README 与本文件文首同值。测试新增 ProxyPin 配置窄匹配、非目标流量直通、异常放行用例；华为已通路径回归保护。

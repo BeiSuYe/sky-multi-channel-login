@@ -1,17 +1,17 @@
 /*
  * Sky Multi-Channel Login — 光遇全渠道登入器（自研净室重写版）
- * 形态：Stash / Loon / Shadowrocket 三平台共用单文件脚本（平台适配层见下；ProxyPin 适配分支保留休眠、不再交付支持）。
+ * 形态：Stash / Loon / Shadowrocket / ProxyPin 四平台共用单文件脚本（平台适配层见下）。
  * 控制台入口 https://beisuye.github.io/sky-multi-channel-login/
  * （唯一入口，GitHub Pages 同域托管面板与更新文件）
  * 只做《光·遇》(ma75)：iOS 官服 / 安卓官服 / 华为 / 荣耀 / vivo / B站 /
  * 4399 / 九游 UC / 233乐园 / 应用宝(微信/QQ)。
  * 机制依据 SPEC.md 记录的协议事实自行实现；未真机验证的细节在代码中标注 TODO。
- * 凭证只保存在本机代理 App 持久化存储（明文 JSON，三平台各自独立、不互通），
+ * 凭证只保存在本机代理 App 持久化存储（明文 JSON，四平台各自独立、不互通），
  * 不外发任何第三方服务器。
  */
 "use strict";
 
-var VERSION = "1.7.0";
+var VERSION = "1.8.0";
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
@@ -24,8 +24,8 @@ var MITM_HOSTS = ["mgbsdk.matrix.netease.com", "beisuye.github.io",
   "mgb-g37.unisdk.netease.com", "service.mkey.163.com", "m.4399api.com",
   "joint.vivo.com.cn"];
 
-/* ================= 平台适配层（Stash / Loon / Shadowrocket） =================
-   三平台脚本 API 同源（$persistentStore/$httpClient/$notification/$done/
+/* ================= 平台适配层（Stash / Loon / Shadowrocket / ProxyPin） =================
+   前三平台脚本 API 同源（$persistentStore/$httpClient/$notification/$done/
    $request/$response），核心登录逻辑共用一份，差异只收敛在这里：
    - 平台识别：Loon 插件与小火箭模块的规则带 argument="platform=loon" /
      argument=platform=shadowrocket（脚本内 $argument）；Loon 另有 $loon
@@ -7378,7 +7378,6 @@ function ppHttp(method) {
     const headers = {};
     const src = (req && req.headers) || {};
     for (const k in src) {
-      if (k.toLowerCase() === "x-sky-login-bypass") continue;
       headers[k] = src[k];
     }
     const opts = { method: method, headers: headers };
@@ -7489,8 +7488,12 @@ function ppApplyRequestResult(context, request, result) {
         ? "" : String(result.response.body),
       path: String(request.path || "")
     };
-    context.__skyLocal = local;
-    ppSession(context).__skyLocal = local;
+    const key = ppLocalKey(request);
+    context.__skyLocalKey = key;
+    const sess = ppSession(context);
+    if (!sess.__skyLocalMap) sess.__skyLocalMap = {};
+    if (!sess.__skyLocalMap[key]) sess.__skyLocalMap[key] = [];
+    sess.__skyLocalMap[key].push(local);
     if (String(request.method || "").toUpperCase() === "POST") {
       request.body = "{}";
       if (!request.headers || typeof request.headers !== "object") {
@@ -7569,7 +7572,53 @@ function ppApplyResponseResult(response, result) {
   return response;
 }
 
+/* 非目标流量直通（1.8.0 断网修复）：ProxyPin 是全设备代理，脚本规则
+   一旦匹配过宽、或适配层对每个请求都串行排队跑核心逻辑，就会拖住
+   所有 App 的网络。适配层入口先做目标判定：只有面板、uni_sauth、
+   MPay 扫码桥、4399/vivo 回调这几类与三平台 11 条规则等价的请求
+   才进入核心；其余请求零处理、原样返回，不读存储、不进队列。
+   判定口径与 main() 分发一致，配置文件的 url 匹配只作第一道收窄，
+   这里是第二道防线（用户手填过宽规则时也不拖网）。 */
+function ppIsTargetRequest(request) {
+  try {
+    if (!request || typeof request !== "object") return false;
+    const hdr = request.headers || {};
+    for (const k in hdr) {
+      if (k.toLowerCase() === "x-sky-login-bypass" &&
+          String(hdr[k]) === "1") return false;
+    }
+    const info = parseUrl(ppRequestUrl(request));
+    if (!info) return false;
+    const host = info.host, path = info.path;
+    if (host === "beisuye.github.io") {
+      return path === "/sky-multi-channel-login" ||
+        path === "/sky-multi-channel-login/" ||
+        path.indexOf("/sky-multi-channel-login/api/") === 0;
+    }
+    if ((host === "mgbsdk.matrix.netease.com" ||
+         /^mgb-[a-z0-9_]+\.unisdk\.netease\.com$/.test(host)) &&
+        /^\/[a-z0-9_]+\/sdk\/uni_sauth$/.test(path)) return true;
+    if (host === "service.mkey.163.com") {
+      return /^\/mpay\/games\/[^/]+\/(login_methods|config)$/.test(path) ||
+        path === "/mpay/api/qrcode/create_login" ||
+        path === "/mpay/api/qrcode/query" ||
+        path.indexOf("/mpay/api/users/") === 0;
+    }
+    if (host === "m.4399api.com" &&
+        path === "/openapi/oauth-callback.html") return true;
+    if (host === "joint.vivo.com.cn" &&
+        path === "/game-subaccount-login") return true;
+    return false;
+  } catch (e) { return false; }
+}
+
+function ppLocalKey(request) {
+  return String(request.method || "GET").toUpperCase() + " " +
+    ppRequestUrl(request);
+}
+
 async function ppOnRequest(context, request) {
+  if (!ppIsTargetRequest(request)) return request;
   await ppLoad(context);
   const reqObj = {
     url: ppRequestUrl(request),
@@ -7584,12 +7633,13 @@ async function ppOnRequest(context, request) {
 }
 
 async function ppOnResponse(context, request, response) {
+  if (!ppIsTargetRequest(request)) return response;
   await ppLoad(context);
   const session = ppSession(context);
-  const local = context.__skyLocal || session.__skyLocal || null;
-  if (local && local.path === String(request.path || "")) {
-    delete context.__skyLocal;
-    delete session.__skyLocal;
+  const key = (context && context.__skyLocalKey) || ppLocalKey(request);
+  const queue = session.__skyLocalMap && session.__skyLocalMap[key];
+  const local = queue && queue.length ? queue.shift() : null;
+  if (local) {
     ppApplyResponseResult(response, local);
     await ppFlush();
     return response;
@@ -7611,14 +7661,16 @@ async function ppOnResponse(context, request, response) {
   return response;
 }
 
+/* 异常一律放行原请求/响应，绝不因脚本错误中断流量
+   （ProxyPin 约定 onRequest 返回 None 即中断请求）。 */
 async function onRequest(context, request) {
-  try { console.log("[Sky] onRequest " + ppRequestUrl(request)); } catch (e) {}
-  return ppOnRequest(context, request);
+  try { return await ppOnRequest(context, request); }
+  catch (e) { return request; }
 }
 
 async function onResponse(context, request, response) {
-  try { console.log("[Sky] onResponse " + ppRequestUrl(request)); } catch (e) {}
-  return ppOnResponse(context, request, response);
+  try { return await ppOnResponse(context, request, response); }
+  catch (e) { return response; }
 }
 
 /* ================= 入口分发 ================= */
