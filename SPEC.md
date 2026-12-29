@@ -1,8 +1,9 @@
 # Sky Multi-Channel Login 机制拆解与架构规格
 
 > 光遇全渠道登入器（自研净室重写版）规格书
-> 版本：v0.1（2026-12-28）
-> 形态：Stash 覆写（.stoverride）+ 单个 JS 脚本，控制台唯一入口 https://beisuye.github.io/sky-multi-channel-login/
+> 当前发布版本：1.7.0（以仓库根目录 `version.json` 为准；脚本 `VERSION`、三平台规则文件版本与脚本 URL 查询串、README 版本行与更新记录须同值。版本号只在大改动时升级，小修改不升版；本文档修订本身不升版本号）
+> 形态：Stash（.stoverride）/ Loon（.plugin）/ Shadowrocket（.sgmodule）三平台共用同一份脚本 `sky-multi-channel-login.js`，核心登录逻辑不分叉，平台差异收敛在脚本适配层；控制台唯一入口 https://beisuye.github.io/sky-multi-channel-login/ ；不越狱、不改 IPA、不重签名。
+> 托管：公开仓库 `BeiSuYe/sky-multi-channel-login` 与 GitHub Pages 同域托管面板 `index.html`、脚本、三平台规则文件与 `version.json`；私有备份仓库同步备份，不作为对外分发入口。用户导入一次后经订阅刷新自动拉取脚本更新，面板「检查更新」为手动触发（见 3.3、8.3、20.6）。
 
 ## 0. 文档定位与净室原则
 
@@ -23,7 +24,7 @@ iOS 版《光·遇》客户端内置网易 UniSDK 登录组件。登录时客户
 2. **登录时现换会话**：游戏发起 uni_sauth 前，脚本用长期凭证向渠道官方接口换取当前有效的 uid + session。
 3. **改写鉴权请求与响应**：把 uni_sauth 请求体改写为渠道声明并重算签名；响应回来后再把登录态里的渠道属性回填一致，避免客户端二次校验发现不一致。
 
-不越狱、不改 IPA、不重签名；代价是游玩期间必须保持 Stash 开启（二次鉴权、重连登录都要经过改写），且渠道服模式下无法用 App Store 内购充值（见 9.4）。
+不越狱、不改 IPA、不重签名；代价是游玩期间必须保持所选平台的代理工具（Stash / Loon / Shadowrocket 三者只启用一个）开启，二次鉴权、重连登录都要经过改写；且渠道服模式下无法用 App Store 内购充值（见 9.4）。
 
 ## 2. 总体架构
 
@@ -59,7 +60,7 @@ iOS 版《光·遇》客户端内置网易 UniSDK 登录组件。登录时客户
 
 ### 2.2 控制台面板
 
-- 面板是脚本拦截自定义域名后**本地生成**的 HTML 页面，不是真实网站；所有数据经面板 API（同域名下 `/api/...`）与脚本通信，脚本再读写本地状态或直连渠道官方接口。
+- 面板入口为 GitHub Pages 固定地址 `https://beisuye.github.io/sky-multi-channel-login/`：代理工具开启且规则启用时，脚本拦截该入口并本地生成面板 HTML 应答，数据经同域名下 `/api/...` 面板 API 与脚本通信，脚本再读写本地状态或直连渠道官方接口；代理未开启时该入口只是 GitHub Pages 占位页，不得在其中输入任何账号信息。
 - 面板功能：当前模式显示与切换、各渠道账号列表（添加/选择/移除/检测续期）、扫码与网页登录入口、短信登录表单、自检诊断页、版本与更新提示。
 - 面板 API 只返回账号摘要（昵称、uid、渠道、过期时间、诊断状态），**永不返回 token 原文**。
 - 视觉沿用既定风格：纯黑底、深灰卡、白字灰字、绿色强调、原版紧凑排版；二维码区域保留白底以便扫码。
@@ -67,7 +68,7 @@ iOS 版《光·遇》客户端内置网易 UniSDK 登录组件。登录时客户
 
 ### 2.3 本地凭证存储
 
-- 状态保存在 Stash 脚本持久化存储（`$persistentStore`）中，单个 JSON 对象，建议键名与现版区分（如 `sky_multi_channel_login`），避免与旧覆写互相污染；如需迁移旧账号，另做一次性导入，不共用键名。是否迁移待用户确认（待真机验证：两覆写同开会重复拦截，迁移需在只开新版时读旧键，Stash 存储是否跨覆写共享待验证）。
+- 状态保存在所选平台的脚本持久化存储中（Stash / Loon / Shadowrocket 各自独立、互不互通，换平台需在新平台重新登录各渠道账号），单个 JSON 对象，建议键名与现版区分（如 `sky_multi_channel_login`），避免与旧规则互相污染；如需迁移旧账号，另做一次性导入，不共用键名。是否迁移待用户确认（待真机验证：两覆写同开会重复拦截，迁移需在只开新版时读旧键，Stash 存储是否跨覆写共享待验证）。
 - 状态结构（自研设计）：
   - `activeMode`：当前生效模式（ios / official / 各渠道 id）
   - `accounts[channelId]`：账号数组，每项含 `id`（由渠道+uid 派生）、`uid`、`nick`、`cred`（渠道长期凭证）、`updatedAt`
@@ -117,8 +118,10 @@ iOS 版《光·遇》客户端内置网易 UniSDK 登录组件。登录时客户
 
 ### 3.3 脚本托管与更新
 
-- 脚本经 `script-providers` 以 URL 声明、按 interval 更新并缓存到本地；私有仓库 raw 链接需鉴权、Stash 拉不到，脚本需托管在「可公开访问但不可见源码列表」的位置，或手动导入。当前用临时托管链接（会过期），长期方案待定（见 8.3）。
-- 覆写交付时同时给可复制 URL 与文件附件；`stash://` 一键安装链接在 Muse 应用内唤不起 Stash，已实测，不要只给一键链接。
+- 脚本、三平台规则文件与 `version.json` 由 GitHub Pages 固定托管在 `https://beisuye.github.io/sky-multi-channel-login/` 下，与面板同域同目录；三份规则文件里的脚本地址均为固定地址并带版本查询串防缓存（如 `https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.7.0`），不使用占位符、不使用会过期的链接。
+- 更新拉取：Stash 覆写 `interval: 3600`（1 小时）自动拉取脚本更新；Loon / Shadowrocket 靠插件/模块订阅刷新拉取。用户只需按 README 的同域链接导入一次，之后刷新订阅即可拉到新脚本；只有规则文件本身大改时才需重新导入。
+- 版本检查：面板页脚「检查更新」手动触发，拉取同域 `version.json` 与当前脚本版本比较（强制绕缓存、8s 超时，三种提示：已是最新版本 / 发现新版本 / 检查失败），不自动检查、不后台轮询、不指向原版地址（细节见 20.6）。
+- 导入方式：以可复制的同域 URL 手动粘贴导入最稳；`stash://` 一键安装链接在部分应用内唤不起 Stash，不要只给一键链接。
 
 ## 4. 核心机制一：uni_sauth 鉴权改写
 
@@ -325,27 +328,29 @@ QQ 流程（扫码/一键授权）：
 ### 8.2 更新维护流程
 
 - 维护责任在我们自己：华为/网易/各渠道改接口、光遇大版本更新，都由我们修。
-- 上游信号：定期看 Naptila/netease-android 的提交记录当变更信号——它改了某渠道，说明该渠道接口可能变了；我们只核对机制事实、用自己的代码修，不复制其代码。盯信号不等于跟随更新，自研版不自动拉取任何远程代码。
-- 修复流程：自检页定位断点 → 本地 mock 复现 → 改适配器 → mock 回归 → 真机验证 → 发新版覆写链接并同步私有仓库 → 更新本规格的待验证标注。
-- 版本管理：脚本与覆写同版本号，面板显示当前版本；新版发布说明写清改了哪个渠道、是否需要重新登录。
+- 上游信号：定期看 Naptila/netease-android 的提交记录当变更信号——它改了某渠道，说明该渠道接口可能变了；我们只核对机制事实、用自己的代码修，不复制其代码。盯信号不等于跟随更新，不自动拉取上游或任何第三方远程代码；脚本自身的更新只从本项目 GitHub Pages 固定地址拉取（见 3.3）。
+- 修复流程：自检页定位断点 → 本地 mock 复现 → 改适配器 → mock 回归 → 真机验证 → 提交公开仓库 `BeiSuYe/sky-multi-channel-login` 的 `main` 分支（GitHub Pages 自动部署面板、脚本、规则文件与 `version.json`）→ 同步私有备份仓库 → 更新本规格的待验证标注与 README 更新记录。推送后等 Pages 生效，再刷新订阅在真机验证。
+- 版本管理：版本号只在大改动时升级，小修改不升版。升版时须同步：脚本 `VERSION`、`version.json`、三平台规则文件版本说明与脚本 URL 查询串、README 版本行与更新记录、本文件文首版本行，并跑发布一致性测试确认多处同值、规则文件指向固定地址、无占位符残留。面板显示当前版本；新版发布说明写清改了哪个渠道、是否需要重新登录。
 
 ### 8.3 托管与分发
 
-- 源码存私有仓库（不公开）；脚本托管地址需 Stash 能直接拉取，临时链接过期要提前换新并通知用户重新导入。
-- 长期方案候选：自有域名静态托管（只放脚本文件，不放源码仓库）、对象存储直链。选定前维持临时链接+文件附件双交付。
+- 公开仓库：`https://github.com/BeiSuYe/sky-multi-channel-login`，源码、SPEC、README 与更新记录均在此公开，后续更新的说明、版本记录与获取以该仓库为准；面板右上角 GitHub 链接与页脚「查看更新」分别指向该仓库与同域 `README.md`。
+- GitHub Pages：`https://beisuye.github.io/sky-multi-channel-login/` 同域托管面板 `index.html`、脚本 `sky-multi-channel-login.js`、三平台规则文件（`.stoverride` / `.plugin` / `.sgmodule`）与 `version.json`。三平台导入链接、脚本地址与更新检查地址只认这一固定域名。
+- 私有备份仓库只作同步备份，不作为对外分发或更新入口；任何对外链接只指向公开仓库与 Pages 固定地址。
+- 分发红线不变：只从公开仓库与 Pages 固定地址获取规则与脚本，不导入来源不明的转发、打包或付费魔改文件（见 README 账号安全与防盗号建议）。
 
 ## 9. 安全边界
 
 ### 9.1 凭证存储
 
-- 长期凭证（serviceToken、refresh_token、Cookie、access_key 等）以明文 JSON 存 Stash 本地持久化存储；关 Stash、重启手机不消失，删账号/清脚本数据/卸载 Stash 才清除。
+- 长期凭证（serviceToken、refresh_token、Cookie、access_key 等）以明文 JSON 存所选平台的本地持久化存储（三平台独立、不互通）；关代理工具、重启手机不消失，删账号/清脚本数据/卸载对应代理工具才清除。
 - 面板 API 与自检页永不回传 token 原文；日志不记录 token 明文，只记状态码与长度级信息。
-- **不要导出或分享** Stash 配置、覆写备份、抓包记录、HAR、代理日志、本地存储备份，其中可能含节点、证书与全部渠道凭证。
+- **不要导出或分享**代理工具配置、规则/覆写备份、抓包记录、HAR、代理日志、本地存储备份，其中可能含节点、证书与全部渠道凭证。
 
 ### 9.2 MITM 范围
 
-- 只解密第 3.2 节列出的域名，不是全局解密；但用户必须在本机生成并完全信任 Stash 的 CA 根证书，脚本能读写命中域名的登录流量，这是方案固有前提，安装时必须明示。
-- 控制台自定义域名仅在 Stash 开启时是面板；关闭 Stash 打开是普通网页，不要在里面输入任何账号密码。面板内所有登录都应跳转/扫码到渠道官方页面完成，面板本身不收集渠道密码（短信验证码除外，且只转发给渠道官方接口）。
+- 只解密第 3.2 节列出的域名，不是全局解密；但用户必须在本机生成并完全信任所选代理工具的 CA 根证书，脚本能读写命中域名的登录流量，这是方案固有前提，安装时必须明示。切勿信任他人分享配置里自带的证书。
+- 控制台入口仅在代理工具开启且规则启用时是面板；关闭代理打开是 GitHub Pages 占位页，不要在其中输入任何账号密码。面板内所有登录都应跳转/扫码到渠道官方页面完成，面板本身不收集渠道密码（短信验证码除外，且只转发给渠道官方接口）。
 
 ### 9.3 账号风险
 
@@ -599,8 +604,7 @@ KKeygen/idv-login）的实现机制后用自己的代码表达。原版为 GPL-3
 纯网页版，不做 TestFlight/IPA。面板含 apple-mobile-web-app-capable、
 apple-mobile-web-app-title=Sky Multi-Channel Login、theme-color 黑色、
 viewport-fit=cover 与安全区 padding、内嵌 PNG 图标（data URI）。
-Safari 打开控制台后分享 → 添加到主屏幕，即可全屏打开；前提仍是
-Stash 开启且覆写启用，关 Stash 时图标打开的是普通网页，不要填账号。
+Safari 打开控制台后分享 → 添加到主屏幕，即可全屏打开；前提仍是所选平台代理工具开启且规则启用，关代理时图标打开的是 GitHub Pages 占位页，不要填账号。
 
 ## 18. 三平台分发（Stash / Loon / Shadowrocket，1.4.0）
 
@@ -619,56 +623,25 @@ Stash 开启且覆写启用，关 Stash 时图标打开的是普通网页，不�
 | 脚本自请求防重入 | 旁路头 `X-Sky-Login-Bypass`（访问 MITM 域名时带，入口放行） | 同左 | 同左 |
 | 凭证存储 | Stash 持久化 | Loon 持久化 | 小火箭持久化（三平台独立、不互通） |
 
-插件/模块里脚本地址为占位 `__SCRIPT_URL__`，发布时替换为托管后的
-脚本 URL（与 Stash 覆写 script-providers 同一地址即可）。三平台只启用
-一个，同时开会重复拦截；换平台需在新平台重新登录各渠道账号。
+三份规则文件里的脚本地址均为同域固定地址并带版本查询串（当前 `https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.7.0`），Stash 覆写、Loon 插件与 Shadowrocket 模块三处必须同源同值，升版时随版本号同步更新查询串，禁止手改单份；发布一致性测试校验三份规则与覆写同源（域名、路径、脚本 URL、MITM 域名）。三平台只启用一个，同时开会重复拦截；换平台需在新平台重新登录各渠道账号。
 Loon 需开 MITM、脚本、重写开关并生成证书在 iOS 完全信任；小火箭需在
 配置里开 HTTPS 解密、生成证书并完全信任。tests 含两平台 mock：
 面板应答形态与 Content-Length、面板 JS 解析、状态平台标识、华为
 create_login 武装 → query 伪造确认、timeout 单位、旁路放行、规则与
-覆写一一对应。两平台均未真机验证，待真机项：面板打开、华为登录与
-秒登、证书信任后 MITM 是否生效。
+覆写一一对应。真机状态：Stash 华为秒登已跑通；Loon 控制台已真机打开、华为登录待验证；Shadowrocket 尚未真机验证。待真机项：Loon/小火箭华为登录与秒登、证书信任后 MITM 是否生效。
 
-## 19. ProxyPin 端（1.5.0）
+## 19. ProxyPin（历史记录，已放弃）
 
-ProxyPin 脚本 API 与三平台不同源：`onRequest(context, request)` /
-`onResponse(context, request, response)` 返回修改后的对象，请求阶段
-不能本地应答（返回 null 为中断请求）；无 `$persistentStore` /
-`$httpClient` / `$done`，有 `fetch`、Dart 风格 `File`、
-`getApplicationSupportDirectory()` 与跨请求共享的 `context.session`。
-同一份脚本加适配层，核心登录逻辑不分叉：
+> 本节为历史记录：ProxyPin 曾在 1.5.0–1.5.2 作为实验端与 Stash / Loon / Shadowrocket 共用同一份脚本，1.5.3 起已移除，现行口径为三平台（Stash / Loon / Shadowrocket）。仓库不再提供 ProxyPin 规则文件，README 不再包含其安装说明，不得据本节宣称支持 ProxyPin，也不要再为其做修复或真机验收（20 节同步原版时亦明确不做 ProxyPin 修复）。
+> 脚本内残留的 ProxyPin 平台检测与适配分支按塑的决定保留休眠：不交付、不宣传、不据此恢复支持；后续若清理，须同步本节与发布一致性测试。脚本头部注释的平台表述以三平台为准。
 
-| 项 | ProxyPin 适配 |
-|---|---|
-| 分发文件 | `sky-multi-channel-login.proxypin.json`：单条规则 `{enabled,name,url,remoteUrl,script}`，内嵌完整脚本 |
-| 规则 | 1 条 URL regex 覆盖面板（github.io 唯一入口）、uni_sauth、MPay login_methods/config/create_login/query/users、4399/vivo 回调；不含 OPPO/快手 |
-| 平台识别 | 无 `$persistentStore` 且有 `File` + `getApplicationSupportDirectory` |
-| 存储 | `context.session` 同步缓存垫 `$persistentStore`，应用支持目录 `sky_multi_channel_login_store.json` 落盘（调用前加载、调用后回写） |
-| HTTP | `fetch` 垫 `$httpClient` 回调形态；旁路头不外发；`auto-redirect:false` 映射 `redirect:"manual"` |
-| 本地应答 | 请求阶段暂存结果、请求体中和为 `{}` 放行真实上游，响应阶段整体替换（面板/API/users） |
-| 控制台入口 | 须用 `https://mgbsdk.matrix.netease.com/sky-multi-channel-login`；自定义域名无真实上游，ProxyPin 下不可用 |
-| 并发 | 核心调用串行排队，避免共用 `$request/$done` 全局串扰 |
-| 凭证存储 | ProxyPin 沙盒文件明文 JSON，四平台独立、不互通 |
+历史要点（供追溯，不再维护）：
 
-安全注意（原版 README 同款警告）：ProxyPin 默认根证书与私钥全网共享
-且已公开，安装前必须先「重新生成根证书」再安装信任，严禁直接信任
-默认证书；`.json` 可内联完整脚本，不要导入来源不明的转发文件。
-tests 含 ProxyPin mock：onRequest/onResponse 注册、面板本地应答替换、
-状态平台标识、文件落盘、华为 create_login 武装 → query 伪造确认、
-配置规则覆盖。尚未真机验证，待真机项：证书重新生成与信任、面板打开、
-华为登录与秒登、重启 ProxyPin 后凭证是否保留。
-
-### 19.1 四平台统一入口 github.io（1.5.1）
-
-`sky-multi-channel-login.com` 未注册无上游，ProxyPin 无法本地应答。
-改用 GitHub Pages 占位页作真实上游：公开仓库
-`BeiSuYe/sky-multi-channel-login` 只放占位 `index.html`（不含脚本源码，
-遵守代码不公开），统一入口
-`https://beisuye.github.io/sky-multi-channel-login/`。
-四平台面板规则与 MITM 均增加 `beisuye.github.io`（MITM 6→7 域名），
-面板路径仍为 `/sky-multi-channel-login` 前缀剥离；ProxyPin 规则 regex
-增加该面板路径，本地应答暂存替换机制不变，API 请求体发往 GitHub 前
-已中和为 `{}`。（1.6.8 起 `.com` 入口与 mgbsdk 退路入口已删除，面板只保留 github.io 唯一入口，三平台 MITM 7→6 域名、规则 12→11 条。）
+- ProxyPin 脚本 API 与三平台不同源（`onRequest`/`onResponse` 返回修改后对象、请求阶段不能本地应答、无 `$persistentStore`/`$httpClient`/`$done`，靠 `fetch` 与沙盒文件垫适配层），核心登录逻辑当时不分叉。
+- 当时的分发文件为 `sky-multi-channel-login.proxypin.json`（单条规则内嵌完整脚本），1.5.3 移除后仓库根目录已无此文件。
+- 当时的控制台入口演进：先用 mgbsdk 路径作真实上游，1.5.1 改用 GitHub Pages 入口 `https://beisuye.github.io/sky-multi-channel-login/`；该入口现为三平台唯一入口，面板、脚本、规则文件与 `version.json` 同域托管（见 3.3、8.3），1.6.8 起 `.com` 与 mgbsdk 退路入口已删除。
+- 历史安全注意：ProxyPin 默认根证书与私钥曾全网共享且已公开，当时要求先重新生成根证书再安装信任；此为历史背景，现行三平台一律使用本机独立生成的 CA（见 9.2 与 README）。
+- tests 中如仍有 ProxyPin mock，属休眠代码的回归保护，不代表交付支持。
 
 ## 20. 同步原版 v2.1.3（1.7.0）
 

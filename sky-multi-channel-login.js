@@ -1,12 +1,12 @@
 /*
  * Sky Multi-Channel Login — 光遇全渠道登入器（自研净室重写版）
- * 形态：Stash / Loon / Shadowrocket / ProxyPin 四平台共用单文件脚本（平台适配层见下）。
+ * 形态：Stash / Loon / Shadowrocket 三平台共用单文件脚本（平台适配层见下；ProxyPin 适配分支保留休眠、不再交付支持）。
  * 控制台入口 https://beisuye.github.io/sky-multi-channel-login/
  * （唯一入口，GitHub Pages 同域托管面板与更新文件）
  * 只做《光·遇》(ma75)：iOS 官服 / 安卓官服 / 华为 / 荣耀 / vivo / B站 /
  * 4399 / 九游 UC / 233乐园 / 应用宝(微信/QQ)。
  * 机制依据 SPEC.md 记录的协议事实自行实现；未真机验证的细节在代码中标注 TODO。
- * 凭证只保存在本机代理 App 持久化存储（明文 JSON，四平台各自独立、不互通），
+ * 凭证只保存在本机代理 App 持久化存储（明文 JSON，三平台各自独立、不互通），
  * 不外发任何第三方服务器。
  */
 "use strict";
