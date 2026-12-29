@@ -638,7 +638,7 @@ create_login 武装 → query 伪造确认、timeout 单位、旁路放行、规
 
 反馈「开启 ProxyPin 后其他软件都没有网络」的根因判断：ProxyPin 是全设备代理，所有 App 流量都经它；旧适配层对每个进入脚本的请求都先读存储、再进全局串行队列跑核心逻辑（核心最长等 30 秒），规则匹配一旦过宽或用户手填全匹配，全部请求被串行拖住，表现为其他软件无网络；异常若在适配层抛出，按 ProxyPin 约定 onRequest 返回 None 即中断请求，也会放大为断网。修复三条：
 
-- 配置层收窄：`url` 只匹配目标域名路径，绝不全匹配。注意脚本 URL 匹配只决定脚本是否执行，HTTPS 抓包默认仍对全部域名 MITM，证书锁定类 App 会断网；必须在 ProxyPin「域名过滤 → 代理域名白名单」启用白名单，只放行 beisuye.github.io、mgbsdk.matrix.netease.com、*.unisdk.netease.com、service.mkey.163.com、m.4399api.com、joint.vivo.com.cn，其余直通不解密（官方语义：只有白名单域名被代理）。脚本配置文件格式不支持声明域名过滤，此步只能在 App 内手动设置，README 导入步骤已写明。
+- 配置层收窄：`url` 只匹配目标域名路径，绝不全匹配。注意脚本 URL 匹配只决定脚本是否执行，HTTPS 抓包默认仍对全部域名 MITM，证书锁定类 App 会断网；必须在 ProxyPin「域名过滤 → 代理域名白名单」启用白名单，只放行 beisuye.github.io、mgbsdk.matrix.netease.com、*.unisdk.netease.com、service.mkey.163.com、m.4399api.com、joint.vivo.com.cn，其余直通不解密（官方语义：只有白名单域名被代理）。脚本配置文件格式不支持声明域名过滤，此步只能在 App 内手动设置，README 导入步骤已写明。白名单完整性已逐渠道核对（iOS/安卓官服、华为、荣耀、vivo、B站、4399、九游、233、应用宝微信/QQ）：只有面板、uni_sauth 改写、MPay 扫码桥、4399/vivo 回调捕获需要 MITM；各渠道登录/续期请求由脚本在面板 API 内主动 fetch，华为/荣耀/vivo/4399 网页登录页浏览器直连（仅 vivo/4399 的回调页需拦截捕获，已在名单内），白名单外直通不解密照常联网，故渠道官方域名不进白名单。宁窄勿宽，不加全域名或渠道官网整域。逐渠道对照表见 README ProxyPin 配置节。
 - 脚本层第二道防线：适配层入口 `ppIsTargetRequest` 先判定，只有面板/uni_sauth/MPay/4399/vivo 回调进入核心；非目标请求零处理原样返回，不读存储、不进队列。脚本自请求带旁路头，入口直接放行防重入死等。
 - 异常放行：onRequest/onResponse 全程兜底，任何异常返回原请求/响应，绝不中断流量。本地应答暂存改按「方法+URL」键排队，避免并发请求串扰替换。
 
