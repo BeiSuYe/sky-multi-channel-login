@@ -12,7 +12,7 @@
 "use strict";
 
 var VERSION = "1.8.0";
-var BUILD = "1.8.0-r4"; // 小修构建标识，面板自检显示，确认是否拉到新脚本
+var BUILD = "1.8.0-r5"; // 小修构建标识，面板自检显示，确认是否拉到新脚本
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
@@ -1092,9 +1092,17 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
   let prepareDone = false;
   let prepareAttempts = 0;
   const prepareStartedAt = nowMs();
+  // r5：prepare 总预算。ProxyPin onRequest 有 30 秒硬上限，实测 prepare
+  // 异步链偶发不 resolve 时整条 uni_sauth 被杀（status=-1/30025ms）；
+  // 预算内未完成就快速透传放行，绝不挂满。重试只在快速失败时进行，
+  // 与总预算协调，避免 r4 重试把等待叠到 60 秒。三平台规则 timeout=20，
+  // 预算 15 秒同样留余量。
+  const prepareBudgetMs = PLATFORM_ID === "proxypin" ? 9000 : 15000;
+  let prepareTimer = null;
   const prepareCb = function (err, session) {
     if (prepareDone) return;
-    if ((err || !session) && prepareAttempts < 2) {
+    if ((err || !session) && prepareAttempts < 2 &&
+        nowMs() - prepareStartedAt < prepareBudgetMs / 2) {
       // 间歇修复（r4）：渠道续期偶发网络失败时原样透传桥身份请求必被
       // 服务端拒绝并弹通用失败；先自动重试一次 prepare 再决定透传。
       recordDiag(state, mode, false, (err && err.stage) || "prepare",
@@ -1103,6 +1111,9 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
       return;
     }
     prepareDone = true;
+    if (prepareTimer && typeof clearTimeout === "function") {
+      clearTimeout(prepareTimer);
+    }
     recordMpayDiag(state, { uniSauthPrepareMs: nowMs() - prepareStartedAt,
       uniSauthPrepareAttempts: prepareAttempts });
     if (err || !session) {
@@ -1149,6 +1160,18 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
     try { adapter.prepare(ctx, account, prepareCb); }
     catch (e) { prepareCb({ stage: "prepare", message: String(e && e.message || e) }, null); }
   };
+  if (typeof setTimeout === "function") {
+    prepareTimer = setTimeout(function () {
+      if (prepareDone) return;
+      prepareDone = true;
+      recordDiag(state, mode, false, "prepare",
+        "prepare 超过总预算 " + prepareBudgetMs + "ms 未完成，快速透传");
+      recordMpayDiag(state, { uniSauthPrepareMs: nowMs() - prepareStartedAt,
+        uniSauthPrepareAttempts: prepareAttempts,
+        uniSauthPrepareTimeout: true });
+      finishPassthrough(state, mode, "渠道会话准备超时");
+    }, prepareBudgetMs);
+  }
   runPrepare();
 }
 
@@ -7488,8 +7511,19 @@ function ppHttp(method) {
       opts.body = req.body;
     }
     if (req && req["auto-redirect"] === false) opts.redirect = "manual";
-    const timeoutMs = Math.max(1, Number(req && req.timeout) || 15) * 1000;
+    // r5：单次 fetch 上限 12 秒（原默认 15、个别长轮询 30），且响应体
+    // 读取也纳入同一超时竞速——此前 resp.text() 在竞速外 await，
+    // fetch 已返回但 body 不 resolve 时同样能挂满 ProxyPin 30 秒。
+    const timeoutMs = Math.min(12000,
+      Math.max(1, Number(req && req.timeout) || 15) * 1000);
     let timer = null;
+    let cbDone = false;
+    const doneOnce = function (err, resp, text) {
+      if (cbDone) return;
+      cbDone = true;
+      if (timer && typeof clearTimeout === "function") clearTimeout(timer);
+      cb(err, resp, text);
+    };
     const timeout = new Promise(function (_, reject) {
       if (typeof setTimeout === "function") {
         timer = setTimeout(function () {
@@ -7497,25 +7531,28 @@ function ppHttp(method) {
         }, timeoutMs);
       }
     });
-    Promise.race([fetch(String(req.url), opts), timeout])
-      .then(async function (resp) {
-        if (timer && typeof clearTimeout === "function") clearTimeout(timer);
-        let text = "";
-        try {
-          if (resp && typeof resp.text === "function") {
-            const t = await resp.text();
-            if (typeof t === "string") text = t;
-          }
-        } catch (e) { /* ignore */ }
-        cb(null, {
-          status: resp && resp.status !== undefined ? Number(resp.status) : 200,
-          headers: ppFetchHeaders(resp && resp.headers),
-          body: text
-        }, text);
+    const fetchAll = (async function () {
+      const resp = await fetch(String(req.url), opts);
+      let text = "";
+      try {
+        if (resp && typeof resp.text === "function") {
+          const t = await resp.text();
+          if (typeof t === "string") text = t;
+        }
+      } catch (e) { /* ignore */ }
+      return { resp: resp, text: text };
+    })();
+    Promise.race([fetchAll, timeout])
+      .then(function (out) {
+        doneOnce(null, {
+          status: out.resp && out.resp.status !== undefined
+            ? Number(out.resp.status) : 200,
+          headers: ppFetchHeaders(out.resp && out.resp.headers),
+          body: out.text
+        }, out.text);
       })
       .catch(function (err) {
-        if (timer && typeof clearTimeout === "function") clearTimeout(timer);
-        cb(String((err && err.message) || err), null, null);
+        doneOnce(String((err && err.message) || err), null, null);
       });
   };
 }
@@ -7539,23 +7576,60 @@ if (PLATFORM_ID === "proxypin") {
   };
 }
 
-function ppRunCore(phase, reqObj, respObj) {
+/* r5：给存储读写等适配层异步操作加超时竞速，File API 偶发不 resolve
+   时不拖住整条请求；超时后按无存储/未落盘继续，诊断留痕。 */
+function ppWithTimeout(promise, ms, label) {
+  if (typeof setTimeout !== "function") return promise;
+  let timer = null;
+  const timeout = new Promise(function (resolve) {
+    timer = setTimeout(function () {
+      ppDiag({ ppAdapterTimeout: label });
+      resolve(undefined);
+    }, ms);
+  });
+  return Promise.race([promise, timeout]).then(function (v) {
+    if (timer && typeof clearTimeout === "function") clearTimeout(timer);
+    return v;
+  }, function (e) {
+    if (timer && typeof clearTimeout === "function") clearTimeout(timer);
+    throw e;
+  });
+}
+
+function ppRunCore(phase, reqObj, respObj, budgetMs) {
+  // r5：预算从入队起算（含排队等待）。此前核心超时 30 秒与 ProxyPin
+  // 硬上限同值竞速、且排队时间不计入，连发 uni_sauth 全部挂满
+  // 30 秒被杀（实测 4 条 status=-1/约 30025ms）。现在单项到点即
+  // 放行原请求并释放队列，后续请求不被前序堵住。
+  const budget = Math.max(500, Number(budgetMs) || 10000);
+  const deadline = nowMs() + budget;
   const run = function () {
     return new Promise(function (resolve) {
       let settled = false;
       const finish = function (result) {
         if (!settled) { settled = true; resolve(result || {}); }
       };
+      const remaining = deadline - nowMs();
+      if (remaining <= 0) {
+        ppDiag({ ppQueueTimeout: phase, ppQueueWaitMs: budget });
+        finish({});
+        return;
+      }
       globalThis.$request = reqObj;
       if (respObj) globalThis.$response = respObj;
       else delete globalThis.$response;
       globalThis.$script = { type: phase };
-      globalThis.$done = finish;
+      // 超时释放队列后，旧核心的异步链可能迟到调用 $done；只认当前
+      // 这一代的 $done，防串扰下一条请求的结果。
+      const doneFn = function (result) {
+        if (globalThis.$done === doneFn) finish(result);
+      };
+      globalThis.$done = doneFn;
       if (typeof setTimeout === "function") {
         setTimeout(function () {
-          if (!settled) ppDiag({ ppCoreTimeout: phase });
+          if (!settled) ppDiag({ ppCoreTimeout: phase, ppCoreBudgetMs: budget });
           finish({});
-        }, 30000);
+        }, remaining);
       }
       try { main(); } catch (e) {
         ppDiag({ ppCoreError: phase + ": " + ppErrText(e) });
@@ -7566,6 +7640,14 @@ function ppRunCore(phase, reqObj, respObj) {
   const result = PP_QUEUE.then(run, run);
   PP_QUEUE = result.then(function () {}, function () {});
   return result;
+}
+
+function ppBudgetFor(request, phase) {
+  const path = String((request && request.path) || "");
+  if (/\/sdk\/uni_sauth$/.test(path)) return 10000;
+  if (phase === "response") return 15000;
+  if (path.indexOf("/sky-multi-channel-login") === 0) return 25000;
+  return 15000;
 }
 
 function ppRequestUrl(request) {
@@ -7734,29 +7816,34 @@ function ppLocalKey(request) {
 
 async function ppOnRequest(context, request) {
   if (!ppIsTargetRequest(request)) return request;
-  await ppLoad(context);
+  const startedAt = nowMs();
+  const budget = ppBudgetFor(request, "request");
+  await ppWithTimeout(ppLoad(context), 2000, "load");
   const reqObj = {
     url: ppRequestUrl(request),
     method: String(request.method || "GET"),
     headers: request.headers || {},
     body: typeof request.body === "string" ? request.body : ""
   };
-  const result = await ppRunCore("request", reqObj, null);
+  const result = await ppRunCore("request", reqObj, null,
+    Math.max(500, budget - (nowMs() - startedAt) - 1000));
   ppApplyRequestResult(context, request, result);
-  await ppFlush();
+  await ppWithTimeout(ppFlush(), 1000, "flush");
   return request;
 }
 
 async function ppOnResponse(context, request, response) {
   if (!ppIsTargetRequest(request)) return response;
-  await ppLoad(context);
+  const startedAt = nowMs();
+  const budget = ppBudgetFor(request, "response");
+  await ppWithTimeout(ppLoad(context), 2000, "load");
   const session = ppSession(context);
   const key = (context && context.__skyLocalKey) || ppLocalKey(request);
   const queue = session.__skyLocalMap && session.__skyLocalMap[key];
   const local = queue && queue.length ? queue.shift() : null;
   if (local) {
     ppApplyResponseResult(response, local);
-    await ppFlush();
+    await ppWithTimeout(ppFlush(), 1000, "flush");
     return response;
   }
   const reqObj = {
@@ -7770,9 +7857,10 @@ async function ppOnResponse(context, request, response) {
     headers: response.headers || {},
     body: typeof response.body === "string" ? response.body : ""
   };
-  const result = await ppRunCore("response", reqObj, respObj);
+  const result = await ppRunCore("response", reqObj, respObj,
+    Math.max(500, budget - (nowMs() - startedAt) - 1000));
   ppApplyResponseResult(response, result);
-  await ppFlush();
+  await ppWithTimeout(ppFlush(), 1000, "flush");
   return response;
 }
 

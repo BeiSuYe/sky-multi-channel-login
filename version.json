@@ -1,12 +1,12 @@
 {
   "version": "1.8.0",
-  "summary": "1.8.0-r4 小修：华为间歇登录失败修复（prepare 自动重试、plan FIFO 队列、诊断加 prepare 耗时）",
+  "summary": "1.8.0-r5 小修：修 ProxyPin uni_sauth 挂满 30 秒被脚本超时杀掉（prepare/队列总预算超时兜底）",
   "changelog": [
-    "渠道 prepare 偶发失败自动重试一次再透传，避免桥身份 uni_sauth 原样发出被服务端拒绝弹通用失败",
-    "华为 gameAuthSign 失败强制刷新 accessToken 重试一次，不只认 rtnCode=2（缓存 token 被提前失效）",
-    "uni_sauth plan 改 FIFO 队列且透传不清 plan，连发/重试两次改写响应回填不串话",
-    "面板自检 uni_sauth 行显示第几次、prepare 耗时与尝试次数；构建标识 1.8.0-r4",
-    "脚本查询串改 ?v=1.8.0-r4 防远程缓存；ProxyPin 需删旧规则重新导入配置文件并开域名过滤白名单",
+    "MCP 实测根因：uni_sauth 4 条 status=-1、约 30025ms，prepare 异步链偶发不 resolve 被 ProxyPin 30 秒硬上限杀掉，请求未改写",
+    "prepare 总预算：ProxyPin 9 秒（其余平台 15 秒）超时快速透传；重试只在快速失败时进行，与总预算协调",
+    "适配层队列预算从入队起算：uni_sauth 10 秒、面板 25 秒、其余 15 秒，单项超时放行并释放队列不堵后续，迟到 $done 防串扰",
+    "存储读写与单次 fetch（含响应体读取，上限 12 秒）加超时兜底",
+    "脚本查询串改 ?v=1.8.0-r5 防远程缓存；ProxyPin 需删旧规则重新导入并开启域名过滤白名单 6 项",
     "版本号仍 1.8.0；华为已通路径回归保护，三平台行为不回退；真机待验证，不声称已修复"
   ]
 }
