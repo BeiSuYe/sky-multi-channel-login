@@ -1690,7 +1690,7 @@ function m233SeedStore(extra) {
       !/^\s{6}script:/m.test(ov));
     check("覆写版本 1.8.0、同域脚本地址带 ?v=1.8.0 防缓存、interval 3600 与面板 query 入口",
       ov.includes("version: 1.8.0") &&
-      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r2") &&
+      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r3") &&
       !ov.includes("raw.githubusercontent") &&
       ov.includes("interval: 3600") && !ov.includes("interval: 21600") &&
       !ov.includes("muse.ai") && ov.includes("(?:/?(?:\\?.*)?|/api/.*)?$") &&
@@ -1721,18 +1721,18 @@ function m233SeedStore(extra) {
       !re.test("https://sky-multi-channel-login.com/") &&
       !re.test("https://sky-multi-channel-login.com/api/status") &&
       !re.test(base + "/sky-multi-channel-login.js") &&
-      !re.test(base + "/sky-multi-channel-login.js?v=1.8.0") &&
+      !re.test(base + "/sky-multi-channel-login.js?v=1.8.0-r3") &&
       !re.test(base + "/sky-multi-channel-login.stoverride") &&
       !re.test(base + "/sky-multi-channel-login.plugin") &&
       !re.test(base + "/sky-multi-channel-login.sgmodule") &&
       !re.test(base + "/README.md") && !re.test(base + "/index.html"));
     // 脚本内判定双保险：旧规则误送静态文件进来也直接放行
     const dl = await runScenario({ request: {
-      url: base + "/sky-multi-channel-login.js?v=1.8.0", method: "GET", headers: {} } });
+      url: base + "/sky-multi-channel-login.js?v=1.8.0-r3", method: "GET", headers: {} } });
     check("同域带 ?v= 脚本下载请求脚本内放行",
       Object.keys(dl.result).length === 0);
     check("带 ?v=1.8.0 脚本地址面板正则与 isPanelRequest 均不拦截",
-      !re.test(base + "/sky-multi-channel-login.js?v=1.8.0") &&
+      !re.test(base + "/sky-multi-channel-login.js?v=1.8.0-r3") &&
       Object.keys(dl.result).length === 0 &&
       SCRIPT.includes('var VERSION = "1.8.0"') &&
       !SCRIPT.includes("axing" + "817") && !SCRIPT.includes("AXING" + "817"));
@@ -1824,16 +1824,16 @@ function m233SeedStore(extra) {
     const ovMatches = [...ov2.matchAll(/- match: (.+)/g)].map(m => m[1].trim());
     const pluginRules = plugin.split("\n").filter(l => l.startsWith("http-"));
     const srRules = sgmod.split("\n").filter(l => l.startsWith("sky-"));
-    check("Loon 插件 11 条规则与覆写对应、script-path 全带 ?v=1.8.0",
+    check("Loon 插件 11 条规则与覆写对应、script-path 全带 ?v=1.8.0-r3",
       pluginRules.length === 11 &&
       ovMatches.every(pat => plugin.includes(pat.replace(/\//g, "\\/"))) &&
       plugin.includes('argument="platform=loon"') &&
-      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.8\.0-r2/g) || []).length === 11 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
-    check("小火箭模块 11 条规则与覆写对应、script-path 全带 ?v=1.8.0",
+      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.8\.0-r3/g) || []).length === 11 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
+    check("小火箭模块 11 条规则与覆写对应、script-path 全带 ?v=1.8.0-r3",
       srRules.length === 11 &&
       ovMatches.every(pat => sgmod.includes("pattern=" + pat + ",")) &&
       sgmod.includes("argument=platform=shadowrocket") &&
-      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.8\.0-r2/g) || []).length === 11 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
+      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.8\.0-r3/g) || []).length === 11 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
     const hosts6 = [
       "mgbsdk.matrix.netease.com", "beisuye.github.io",
       "mgb-g37.unisdk.netease.com",
@@ -1898,7 +1898,8 @@ function m233SeedStore(extra) {
     await pp.onResponse(ppCtx, statusReq, statusResp);
     const statusPayload = JSON.parse(statusResp.body);
     check("ProxyPin 状态接口平台标识",
-      statusPayload.ok && statusPayload.platform === "proxypin");
+      statusPayload.ok && statusPayload.platform === "proxypin" &&
+      statusPayload.build === "1.8.0-r3");
     const settingsReq = { method: "POST", host: "beisuye.github.io",
       path: "/sky-multi-channel-login/api/settings", queries: {},
       headers: { "Content-Type": "application/json" },
@@ -1944,7 +1945,7 @@ function m233SeedStore(extra) {
       ppRule.url.some(u => u.includes("beisuye.github.io/sky-multi-channel-login")) &&
       ppRule.url.some(u => u.includes("service.mkey.163.com")) &&
       ppRule.remoteUrl ===
-        "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r2" &&
+        "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r3" &&
       ppRule.script === SCRIPT);
     const ppFilesBefore = ppFiles.size;
     const otherReq = { method: "POST", host: "example.com",
@@ -1967,6 +1968,20 @@ function m233SeedStore(extra) {
     check("ProxyPin 同域静态文件直通不拦截",
       (await pp.onRequest({ session: {} }, dlReq)) === dlReq &&
       dlReq.body === "");
+    // r3：改写 body 必须同步 rawBody，否则 ProxyPin 可能发原始字节
+    const rwReq = { method: "POST", host: "beisuye.github.io",
+      path: "/sky-multi-channel-login/api/status", queries: {},
+      headers: { "Content-Type": "application/json" }, body: "{\"a\":1}",
+      rawBody: [123, 34, 97, 34, 58, 49, 125] };
+    await pp.onRequest(ppCtx, rwReq);
+    check("ProxyPin 本地应答中和请求体同步 rawBody",
+      rwReq.body === "{}" &&
+      Buffer.from(rwReq.rawBody).toString() === "{}");
+    const rwResp = { statusCode: 404, headers: {}, body: "not found",
+      rawBody: [110, 111, 116] };
+    await pp.onResponse(ppCtx, rwReq, rwResp);
+    check("ProxyPin 本地应答替换响应同步 rawBody",
+      Buffer.from(rwResp.rawBody).toString() === rwResp.body);
     check("ProxyPin 异常输入放行不中断",
       (await pp.onRequest(null, null)) === null &&
       (await pp.onResponse(null, null, otherResp)) === otherResp);

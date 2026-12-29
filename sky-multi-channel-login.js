@@ -12,6 +12,7 @@
 "use strict";
 
 var VERSION = "1.8.0";
+var BUILD = "1.8.0-r3"; // 小修构建标识，面板自检显示，确认是否拉到新脚本
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
@@ -6643,7 +6644,7 @@ function renderPanelHtml() {
 'if(lnote)html+="<div class=\\"meta\\">"+esc(lnote)+"</div>";',
 '$("channels").innerHTML=html;',
 '$("rememberBtn").className="toggle"+(state.settings.rememberQr?" on":"");',
-'var lines=["版本 "+state.version+" · 模式 "+state.activeMode];',
+'var lines=["版本 "+state.version+" ("+(state.build||"旧脚本无构建标识")+") · 模式 "+state.activeMode+" · 平台 "+(state.platform||"-")];',
 'if(state.bridge)lines.push("桥就绪 "+yn(state.bridge.ready)+" · 生效账号 "+yn(state.bridge.hasAccount)+" · pending 武装 "+yn(state.bridge.pendingArmed)+(state.bridge.reason?" · "+state.bridge.reason:""));',
 'if(state.lastRewrite)lines.push("最近改写 "+fmtTime(state.lastRewrite.at)+" "+',
 'state.lastRewrite.mode+" "+state.lastRewrite.result+" "+(state.lastRewrite.reason||""));',
@@ -6946,7 +6947,7 @@ function statusPayload(state) {
     state.activeMode !== "official")
     ? selectedAccount(state, state.activeMode) : null;
   return {
-    ok: true, version: VERSION, platform: PLATFORM_ID,
+    ok: true, version: VERSION, build: BUILD, platform: PLATFORM_ID,
     activeMode: state.activeMode,
     channels: channels, lastRewrite: state.lastRewrite,
     lastMpayDiag: readMpayDiag(),
@@ -7534,6 +7535,13 @@ function ppRequestUrl(request) {
   return url;
 }
 
+function ppSetBody(obj, body) {
+  obj.body = body;
+  // ProxyPin request/response 带 rawBody 原始字节；改写 body 时必须同步，
+  // 否则上游可能仍按原始字节发送（改写未真正发出/签名对不上）。
+  try { obj.rawBody = utf8Bytes(body); } catch (e) { /* 忽略 */ }
+}
+
 function ppApplyRequestResult(context, request, result) {
   if (!result || typeof result !== "object") return request;
   if (result.response && typeof result.response === "object") {
@@ -7552,7 +7560,7 @@ function ppApplyRequestResult(context, request, result) {
     if (!sess.__skyLocalMap[key]) sess.__skyLocalMap[key] = [];
     sess.__skyLocalMap[key].push(local);
     if (String(request.method || "").toUpperCase() === "POST") {
-      request.body = "{}";
+      ppSetBody(request, "{}");
       if (!request.headers || typeof request.headers !== "object") {
         request.headers = {};
       }
@@ -7593,7 +7601,7 @@ function ppApplyRequestResult(context, request, result) {
     request.headers = result.headers;
   }
   if (typeof result.body === "string") {
-    request.body = result.body;
+    ppSetBody(request, result.body);
     if (request.headers && typeof request.headers === "object") {
       for (const k in request.headers) {
         if (/^content-length$/i.test(k)) {
@@ -7614,7 +7622,7 @@ function ppApplyResponseResult(response, result) {
     response.headers = result.headers;
   }
   if (typeof result.body === "string") {
-    response.body = result.body;
+    ppSetBody(response, result.body);
     if (!response.headers || typeof response.headers !== "object") {
       response.headers = {};
     }
