@@ -632,7 +632,7 @@ create_login 武装 → query 伪造确认、timeout 单位、旁路放行、规
 
 ## 19. ProxyPin 端（1.8.0 恢复正式支持）
 
-> ProxyPin 曾在 1.5.0–1.5.2 作为实验端、1.5.3 移除；1.8.0 起按塑的决定恢复正式支持，四平台口径。分发文件 `sky-multi-channel-login.proxypin.json`：JSON 数组单条脚本对象 `{enabled, name, url, remoteUrl, script}`，`url` 为窄匹配列表（面板、uni_sauth、MPay、4399/vivo 回调，与三平台 11 条规则/6 个 MITM 域名等价），`remoteUrl` 指向同域脚本 `?v=1.8.0-r7`（小修防缓存后缀，版本号仍 1.8.0；r7 起对齐原版 v2.1.5 ProxyPin 机制：uni_sauth 请求阶段 await prepare、fetchDirect 形态网络层、无串行队列与 timer 竞速、session-first 加载 finally 落盘；进主页面手动关抓包，白名单可选），`script` 内嵌同版完整脚本作兜底。导入方式：ProxyPin 脚本管理页导入该文件 URL 并启用，只启用一个平台。
+> ProxyPin 曾在 1.5.0–1.5.2 作为实验端、1.5.3 移除；1.8.0 起按塑的决定恢复正式支持，四平台口径。分发文件 `sky-multi-channel-login.proxypin.json`：JSON 数组单条脚本对象 `{enabled, name, url, remoteUrl, script}`，`url` 为窄匹配列表（面板、uni_sauth、MPay、4399/vivo 回调，与三平台 11 条规则/6 个 MITM 域名等价），`remoteUrl` 指向同域脚本 `?v=1.8.0-r9`（小修防缓存后缀，版本号仍 1.8.0；r7 起对齐原版 v2.1.5 ProxyPin 机制：uni_sauth 请求阶段 await prepare、fetchDirect 形态网络层、无串行队列与 timer 竞速、session-first 加载 finally 落盘；进主页面手动关抓包，白名单可选），`script` 内嵌同版完整脚本作兜底。导入方式：ProxyPin 脚本管理页导入该文件 URL 并启用，只启用一个平台。
 
 ### 19.1 断网问题与直通原则（1.8.0）
 
@@ -808,3 +808,25 @@ ProxyPin 宿主源码后对齐：
   fetch 开始与响应/核心完成/落盘），挂起时以最后一步定位。
 - 保留差异：面板在 github.io（原版 mgbsdk 面板）、本地应答
   暂存替换、目标判定第二道防线、预热缓存退回、plan FIFO。
+
+## 24. 同步原版 v2.1.6（1.8.0-r9）
+
+上游监控水位：Naptila/netease-android v2.1.6，HEAD
+`d07a351db3098e2346656060b1f930dc3b5c33fc`（2026-12-29 发布，
+华为/荣耀扫码长轮询超时放宽与扫码状态处理，四端同步）。
+diff 已审：仅扫码状态、面板轮询与版本字符串，无新增外发域名
+或可疑请求。自研逐项对齐（自己的代码）：
+
+- 华为扫码状态：async 响应 resultCode `103000201` 判二维码
+  过期、`103000202` 判已扫码待确认；荣耀此前已有同码处理。
+- 完成标记：华为/荣耀登录成功后 pendingLogin 保留
+  `{done, nick, completedAt}` 60 秒，重复/并发 poll 直接返回
+  done（含面板 payload），不再拿已消费 qrToken 重查；新开
+  登录（start）清除标记。荣耀未授权 grant 暂存与 need_grant
+  重返此前已等价实现。
+- 面板长轮询：华为/荣耀 poll 中止超时 10s→22s、间隔
+  1800ms→600ms；切回前台时在途长轮询未满 12s 不中止重启，
+  避免长轮询被 visibility/focus 反复打断。
+- 原版其余文件为四端版本号/规则字符串同步；自研查询串改
+  `?v=1.8.0-r9`、构建标识 1.8.0-r9，版本号仍 1.8.0。
+  ProxyPin 华为已通的 uni_sauth/prepare 路径未改动。

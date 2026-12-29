@@ -12,7 +12,7 @@
 "use strict";
 
 var VERSION = "1.8.0";
-var BUILD = "1.8.0-r8"; // 小修构建标识，面板自检显示，确认是否拉到新脚本
+var BUILD = "1.8.0-r9"; // 小修构建标识，面板自检显示，确认是否拉到新脚本
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
@@ -2073,10 +2073,15 @@ var _huawei = {
       session.cookie || "", function (err, res) {
         if (err) { done(err, null); return; }
         var scan = res.json || {};
+        var resultCode = scan.resultCode === undefined ? "0" : String(scan.resultCode);
+        if (resultCode === "103000201") {
+          done(null, { status: "expired", message: "华为二维码已过期，请重新添加账号" });
+          return;
+        }
         if (!scan.userID) {
           done(null, {
             status: "waiting",
-            message: "等待扫码确认",
+            message: resultCode === "103000202" ? "已扫码，请在华为账号页面确认" : "等待扫码确认",
             session: Object.assign({}, session, { cookie: res.cookie || "" }),
           });
           return;
@@ -6648,7 +6653,7 @@ function renderPanelHtml() {
 'while(PREFIX.length>1&&PREFIX.charAt(PREFIX.length-1)==="/")PREFIX=PREFIX.slice(0,-1);',
 'if(PREFIX==="/")PREFIX="";',
 'var state=null,pollTimer=null,loginChannel=null,loginEntry=null,loginSession=null,loginMethod=null,viewChannel=null,viewPicked=false;',
-'var pollSeq=0,pollAbort=null,pollWanted=false,pollInFlight=false,lastResumeAt=0;',
+'var pollSeq=0,pollAbort=null,pollWanted=false,pollInFlight=false,pollStartedAt=0,lastResumeAt=0;',
 'var APP_SCHEME="' + APP_SCHEME + '";',
 'function $(id){return document.getElementById(id)}',
 'function toast(t){var el=$("toast");el.textContent=t;el.style.display="block";',
@@ -6835,34 +6840,36 @@ function renderPanelHtml() {
 'el.onclick=function(){startLogin(viewChannel,viewEntry,el.getAttribute("data-loginmethod"))}})}',
 'function stopPoll(){pollWanted=false;pollSeq++;pollInFlight=false;',
 'if(pollTimer){clearTimeout(pollTimer);pollTimer=null}',
-'if(pollAbort){try{pollAbort.abort()}catch(e){}pollAbort=null}}',
+'if(pollAbort){try{pollAbort.abort()}catch(e){}pollAbort=null}pollStartedAt=0}',
 'function schedulePoll(delay){if(!pollWanted)return;',
 'if(pollTimer)clearTimeout(pollTimer);pollTimer=setTimeout(pollOnce,delay)}',
 'function pollOnce(){',
 'if(!pollWanted||!loginChannel)return;',
-'var channel=loginChannel;var seq=++pollSeq;pollInFlight=true;',
+'var channel=loginChannel;var seq=++pollSeq;pollInFlight=true;pollStartedAt=Date.now();var isLong=channel==="huawei"||channel==="honor_sdk";',
 'var ctrl=null,tm=null;',
 'if(typeof AbortController!=="undefined"){ctrl=new AbortController();pollAbort=ctrl;',
-'tm=setTimeout(function(){try{ctrl.abort()}catch(e){}},10000)}',
+'tm=setTimeout(function(){try{ctrl.abort()}catch(e){}},isLong?22000:10000)}',
 'api("/api/login/poll",{channel:channel,session:loginSession},ctrl?ctrl.signal:undefined)',
 '.then(function(pr){',
 'if(tm)clearTimeout(tm);',
 'if(seq!==pollSeq||channel!==loginChannel||channel!==viewChannel)return;',
-'pollInFlight=false;pollAbort=null;',
+'pollInFlight=false;pollAbort=null;pollStartedAt=0;',
 'if(pr.session)loginSession=pr.session;',
 'if(pr.status==="done"||pr.status==="need_grant"||pr.captcha||pr.accounts){stopPoll();handleLoginResult(channel,pr)}',
 'else if(pr.status==="expired"){stopPoll();loginMsg(pr.message||"二维码已过期，重新添加账号")}',
 'else if(!pr.ok&&(pr.code==="network"||pr.code==="http")){loginMsg("网络波动，继续等待确认…");schedulePoll(2500)}',
 'else if(!pr.ok){stopPoll();handleLoginResult(channel,pr)}',
-'else{if(pr.message)loginMsg(pr.message);schedulePoll(1800)}})',
+'else{if(pr.message)loginMsg(pr.message);schedulePoll(isLong?600:1800)}})',
 '.catch(function(){if(tm)clearTimeout(tm);',
-'if(seq!==pollSeq||!pollWanted)return;pollInFlight=false;pollAbort=null;schedulePoll(2500)})}',
+'if(seq!==pollSeq||!pollWanted)return;pollInFlight=false;pollAbort=null;pollStartedAt=0;schedulePoll(2500)})}',
 'function resumeQrPoll(){',
 'if(!pollWanted||!loginChannel||document.hidden)return;',
 'var now=Date.now();if(now-lastResumeAt<300)return;lastResumeAt=now;',
+'var isLong=loginChannel==="huawei"||loginChannel==="honor_sdk";',
+'if(pollInFlight&&isLong&&pollStartedAt&&now-pollStartedAt<12000)return;',
 'if(pollTimer){clearTimeout(pollTimer);pollTimer=null}',
 'if(pollAbort){try{pollAbort.abort()}catch(e){}pollAbort=null}',
-'pollSeq++;pollInFlight=false;pollOnce()}',
+'pollSeq++;pollInFlight=false;pollStartedAt=0;pollOnce()}',
 'document.addEventListener("visibilitychange",function(){if(!document.hidden)resumeQrPoll()});',
 'window.addEventListener("pageshow",resumeQrPoll);',
 'window.addEventListener("focus",resumeQrPoll);',
@@ -7139,6 +7146,13 @@ function handlePanelApi(req, urlInfo, apiPath) {
       saveState(state);
       if (result.status === "done" && result.account) {
         const saved = upsertAccount(state, channelId, result.account);
+        if (channelId === "huawei" || channelId === "honor_sdk") {
+          // 对齐原版 v2.1.6：完成标记保留 60 秒，重复/并发 poll 直接
+          // 返回已完成，不再拿已消费的 qrToken 重查长轮询。
+          if (!state.pendingLogin) state.pendingLogin = {};
+          state.pendingLogin[channelId] = { done: true,
+            nick: saved.nick || "", completedAt: Date.now() };
+        }
         state.activeMode = channelId;
         recordDiag(state, channelId, true, "login", "账号已保存");
         saveState(state);
@@ -7165,6 +7179,10 @@ function handlePanelApi(req, urlInfo, apiPath) {
     };
     try {
       if (apiPath === "/api/login/start") {
+        if (state.pendingLogin && state.pendingLogin[channelId] &&
+            state.pendingLogin[channelId].done) {
+          delete state.pendingLogin[channelId];
+        }
         // 短信类 start 的 session 参数同样合并服务端 pending
         if (channelId !== "huawei" && state.pendingLogin &&
             state.pendingLogin[channelId]) {
@@ -7173,6 +7191,15 @@ function handlePanelApi(req, urlInfo, apiPath) {
         }
         adapter.start(ctx, params, finish);
       } else {
+        const doneMark = state.pendingLogin && state.pendingLogin[channelId];
+        if ((channelId === "huawei" || channelId === "honor_sdk") &&
+            doneMark && doneMark.done &&
+            Date.now() - Number(doneMark.completedAt || 0) < 60000) {
+          jsonResponse(200, { ok: true, status: "done",
+            account: { nick: String(doneMark.nick || "") },
+            payload: statusPayload(state) });
+          return;
+        }
         let sess = params.session || {};
         if (channelId !== "huawei" && state.pendingLogin &&
             state.pendingLogin[channelId]) {

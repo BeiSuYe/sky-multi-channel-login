@@ -714,6 +714,51 @@ function m233SeedStore(extra) {
     check("荣耀 poll 聚合登录并保存 unionToken", polled.payload.status === "done" &&
       saved.cred.unionToken.openId === "honor-open" && saved.nick === "荣耀聚合昵称");
   }
+  // v2.1.6 同步：华为扫码状态 + 完成标记 60 秒重复 poll
+  {
+    let scanCode = "103000202";
+    const http = (url) => {
+      if (url.includes("/DimensionalCode/getqrInfo")) return jsonRes({
+        qrToken: "hw-qr-token2", content: "https://example.invalid/hw2", qrCode: "hw-qr2" });
+      if (url.includes("/DimensionalCode/async")) return jsonRes({ resultCode: scanCode });
+      return jsonRes({});
+    };
+    const started = await panelApi("/api/login/start", { channel: "huawei" }, { http });
+    const scanned = await panelApi("/api/login/poll",
+      { channel: "huawei", session: started.payload.session },
+      { http, store: started.store });
+    check("华为已扫码状态 103000202", scanned.payload.status === "waiting" &&
+      scanned.payload.message.includes("已扫码"));
+    scanCode = "103000201";
+    const expired = await panelApi("/api/login/poll",
+      { channel: "huawei", session: started.payload.session },
+      { http, store: scanned.store });
+    check("华为二维码过期状态 103000201", expired.payload.status === "expired");
+  }
+  {
+    const http = (url) => {
+      if (url.includes("/DimensionalCode/getqrInfo")) return jsonRes({
+        qrToken: "hw-qr-token3", content: "https://example.invalid/hw3", qrCode: "hw-qr3" });
+      if (url.includes("/DimensionalCode/async")) return jsonRes({
+        resultCode: "0", userID: "hw-user3", userAccount: "hw3@example.invalid",
+        accountType: "0", siteID: "1", code: "hw-code3" });
+      if (url.includes("/loginByQrCode")) return { status: 200, headers: {},
+        body: "<LoginByQrCodeResp><serviceToken>hw-service-token-0987654321</serviceToken>" +
+          "<nickName>华为测试三</nickName></LoginByQrCodeResp>" };
+      return jsonRes({});
+    };
+    const started = await panelApi("/api/login/start", { channel: "huawei" }, { http });
+    const polled = await panelApi("/api/login/poll",
+      { channel: "huawei", session: started.payload.session },
+      { http, store: started.store });
+    const again = await panelApi("/api/login/poll",
+      { channel: "huawei", session: started.payload.session },
+      { http: () => { throw new Error("done-cache 不应再发网络请求"); },
+        store: polled.store });
+    check("华为完成标记 60 秒内重复 poll 直接 done",
+      polled.payload.status === "done" && again.payload.status === "done" &&
+      again.payload.account.nick === "华为测试三" && !!again.payload.payload);
+  }
   // vivo
   {
     const started = await panelApi("/api/login/start", { channel: "nearme_vivo" });
@@ -1756,7 +1801,7 @@ function m233SeedStore(extra) {
       !/^\s{6}script:/m.test(ov));
     check("覆写版本 1.8.0、同域脚本地址带 ?v=1.8.0 防缓存、interval 3600 与面板 query 入口",
       ov.includes("version: 1.8.0") &&
-      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r8") &&
+      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r9") &&
       !ov.includes("raw.githubusercontent") &&
       ov.includes("interval: 3600") && !ov.includes("interval: 21600") &&
       !ov.includes("muse.ai") && ov.includes("(?:/?(?:\\?.*)?|/api/.*)?$") &&
@@ -1787,18 +1832,18 @@ function m233SeedStore(extra) {
       !re.test("https://sky-multi-channel-login.com/") &&
       !re.test("https://sky-multi-channel-login.com/api/status") &&
       !re.test(base + "/sky-multi-channel-login.js") &&
-      !re.test(base + "/sky-multi-channel-login.js?v=1.8.0-r8") &&
+      !re.test(base + "/sky-multi-channel-login.js?v=1.8.0-r9") &&
       !re.test(base + "/sky-multi-channel-login.stoverride") &&
       !re.test(base + "/sky-multi-channel-login.plugin") &&
       !re.test(base + "/sky-multi-channel-login.sgmodule") &&
       !re.test(base + "/README.md") && !re.test(base + "/index.html"));
     // 脚本内判定双保险：旧规则误送静态文件进来也直接放行
     const dl = await runScenario({ request: {
-      url: base + "/sky-multi-channel-login.js?v=1.8.0-r8", method: "GET", headers: {} } });
+      url: base + "/sky-multi-channel-login.js?v=1.8.0-r9", method: "GET", headers: {} } });
     check("同域带 ?v= 脚本下载请求脚本内放行",
       Object.keys(dl.result).length === 0);
     check("带 ?v=1.8.0 脚本地址面板正则与 isPanelRequest 均不拦截",
-      !re.test(base + "/sky-multi-channel-login.js?v=1.8.0-r8") &&
+      !re.test(base + "/sky-multi-channel-login.js?v=1.8.0-r9") &&
       Object.keys(dl.result).length === 0 &&
       SCRIPT.includes('var VERSION = "1.8.0"') &&
       !SCRIPT.includes("axing" + "817") && !SCRIPT.includes("AXING" + "817"));
@@ -1890,16 +1935,16 @@ function m233SeedStore(extra) {
     const ovMatches = [...ov2.matchAll(/- match: (.+)/g)].map(m => m[1].trim());
     const pluginRules = plugin.split("\n").filter(l => l.startsWith("http-"));
     const srRules = sgmod.split("\n").filter(l => l.startsWith("sky-"));
-    check("Loon 插件 11 条规则与覆写对应、script-path 全带 ?v=1.8.0-r8",
+    check("Loon 插件 11 条规则与覆写对应、script-path 全带 ?v=1.8.0-r9",
       pluginRules.length === 11 &&
       ovMatches.every(pat => plugin.includes(pat.replace(/\//g, "\\/"))) &&
       plugin.includes('argument="platform=loon"') &&
-      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.8\.0-r8/g) || []).length === 11 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
-    check("小火箭模块 11 条规则与覆写对应、script-path 全带 ?v=1.8.0-r8",
+      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.8\.0-r9/g) || []).length === 11 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
+    check("小火箭模块 11 条规则与覆写对应、script-path 全带 ?v=1.8.0-r9",
       srRules.length === 11 &&
       ovMatches.every(pat => sgmod.includes("pattern=" + pat + ",")) &&
       sgmod.includes("argument=platform=shadowrocket") &&
-      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.8\.0-r8/g) || []).length === 11 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
+      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.8\.0-r9/g) || []).length === 11 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
     const hosts6 = [
       "mgbsdk.matrix.netease.com", "beisuye.github.io",
       "mgb-g37.unisdk.netease.com",
@@ -1977,7 +2022,7 @@ function m233SeedStore(extra) {
     const statusPayload = JSON.parse(statusResp.body);
     check("ProxyPin 状态接口平台标识",
       statusPayload.ok && statusPayload.platform === "proxypin" &&
-      statusPayload.build === "1.8.0-r8");
+      statusPayload.build === "1.8.0-r9");
     const settingsReq = { method: "POST", host: "beisuye.github.io",
       path: "/sky-multi-channel-login/api/settings", queries: {},
       headers: { "Content-Type": "application/json" },
@@ -2030,7 +2075,7 @@ function m233SeedStore(extra) {
       !new RegExp(ppRule.url.replace(/\*/g, ".*")).test(
         "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js") &&
       ppRule.remoteUrl ===
-        "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r8" &&
+        "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r9" &&
       ppRule.script === SCRIPT);
     const ppRe = new RegExp(ppRule.url.replace(/\*/g, ".*"));
     check("ProxyPin 单条宽正则目标覆盖全且非目标不匹配",
@@ -2530,10 +2575,12 @@ function m233SeedStore(extra) {
       html.includes('window.addEventListener("pageshow",resumeQrPoll)') &&
       html.includes('window.addEventListener("focus",resumeQrPoll)') &&
       html.includes("now-lastResumeAt<300") &&
-      html.includes("AbortController") && html.includes("},10000)") &&
+      html.includes("AbortController") && html.includes("isLong?22000:10000") &&
       html.includes("seq!==pollSeq") &&
       html.includes("pollAbort.abort()") &&
-      html.includes("schedulePoll(1800)"));
+      html.includes("schedulePoll(isLong?600:1800)") &&
+      html.includes("isLong?22000:10000") &&
+      html.includes("now-pollStartedAt<12000"));
     check("手动检查更新只查自研 version.json 三种结果",
       html.includes('id="checkUpdateBtn"') && html.includes("检查更新") &&
       html.includes("https://beisuye.github.io/sky-multi-channel-login/version.json?_=") &&
