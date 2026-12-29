@@ -1,12 +1,12 @@
 {
   "version": "1.8.0",
-  "summary": "1.8.0-r5 小修：修 ProxyPin uni_sauth 挂满 30 秒被脚本超时杀掉（prepare/队列总预算超时兜底）",
+  "summary": "1.8.0-r6 小修：ProxyPin uni_sauth 改同步路径（预热缓存改写，缺失快速透传）",
   "changelog": [
-    "MCP 实测根因：uni_sauth 4 条 status=-1、约 30025ms，prepare 异步链偶发不 resolve 被 ProxyPin 30 秒硬上限杀掉，请求未改写",
-    "prepare 总预算：ProxyPin 9 秒（其余平台 15 秒）超时快速透传；重试只在快速失败时进行，与总预算协调",
-    "适配层队列预算从入队起算：uni_sauth 10 秒、面板 25 秒、其余 15 秒，单项超时放行并释放队列不堵后续，迟到 $done 防串扰",
-    "存储读写与单次 fetch（含响应体读取，上限 12 秒）加超时兜底",
-    "脚本查询串改 ?v=1.8.0-r5 防远程缓存；ProxyPin 需删旧规则重新导入并开启域名过滤白名单 6 项",
+    "r5 真机仍失败：内部 setTimeout 竞速在 ProxyPin JS 环境未生效，uni_sauth 仍挂满 30 秒被杀、未改写",
+    "渠道 prepare 提前在面板（打开/选模式/选账号/登录完成/检测）与 MPay（login_methods/config/create_login/query/exchange）阶段后台预热，缓存 180 秒",
+    "uni_sauth 只读预热缓存同步改写并同步 rawBody，绝不在该请求 await 网络续期；缓存缺失/过期快速透传并触发后台预热",
+    "适配层 uni_sauth/MPay/面板同步接口不进串行队列、不 await 存储加载与落盘（落盘后台进行）",
+    "脚本查询串改 ?v=1.8.0-r6 防远程缓存；ProxyPin 需删旧规则重新导入、先开面板选账号预热再进游戏，并开启域名过滤白名单 6 项",
     "版本号仍 1.8.0；华为已通路径回归保护，三平台行为不回退；真机待验证，不声称已修复"
   ]
 }

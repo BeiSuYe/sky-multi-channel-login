@@ -12,7 +12,7 @@
 "use strict";
 
 var VERSION = "1.8.0";
-var BUILD = "1.8.0-r5"; // 小修构建标识，面板自检显示，确认是否拉到新脚本
+var BUILD = "1.8.0-r6"; // 小修构建标识，面板自检显示，确认是否拉到新脚本
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
@@ -20,6 +20,7 @@ var STORE_KEY = "sky_multi_channel_login";
 var PLAN_KEY = "sky_multi_channel_login_plan_" + GAME_ID;
 var DIAG_KEY = "sky_multi_channel_login_diag";
 var EXCH_KEY = "sky_multi_channel_login_bridge_exch";
+var PREPARED_KEY = "sky_multi_channel_login_prepared_" + GAME_ID;
 var PANEL_PATHS = ["/sky-multi-channel-login"];
 var MITM_HOSTS = ["mgbsdk.matrix.netease.com", "beisuye.github.io",
   "mgb-g37.unisdk.netease.com", "service.mkey.163.com", "m.4399api.com",
@@ -931,6 +932,105 @@ function buildBridgeUser(state) {
   return { user: user, ext_info: {} };
 }
 
+
+/* ================= 预热缓存（r6 同步路径） =================
+   r5 实测：ProxyPin JS 环境里 setTimeout 竞速未生效，uni_sauth 在
+   onRequest 内 await 渠道 prepare（网络续期）仍挂满 30 秒被杀。
+   r6 换思路：prepare 提前在面板/MPay 阶段后台预热，结果缓存到
+   PREPARED_KEY；uni_sauth 只读缓存同步改写，绝不在该请求里 await
+   网络。缓存缺失/过期则快速透传并触发后台预热，不挂起。 */
+var PREPARED_TTL_MS = 180000;
+var PREPARED_FRESH_MS = 60000;
+
+function readPreparedCache() {
+  try {
+    const raw = $persistentStore.read(PREPARED_KEY);
+    if (!raw) return null;
+    const obj = safeJson(raw, null);
+    if (!isPlainObject(obj) || !isPlainObject(obj.session)) return null;
+    if (!obj.session.uid || !obj.session.session) return null;
+    return obj;
+  } catch (e) { return null; }
+}
+function writePreparedCache(mode, account, session) {
+  try {
+    const clean = {
+      uid: String(session.uid), session: String(session.session),
+      loginChannel: session.loginChannel || mode,
+      appChannel: session.appChannel || session.loginChannel || mode,
+      sdkVersion: session.sdkVersion || "",
+      extraReq: isPlainObject(session.extraReq) ? session.extraReq : {},
+      extraSeed: isPlainObject(session.extraSeed) ? session.extraSeed : {},
+      strictUrlEncodeValues: !!session.strictUrlEncodeValues,
+      escapeSlash: !!session.escapeSlash
+    };
+    $persistentStore.write(JSON.stringify({
+      mode: mode, accountId: account && account.id ? String(account.id) : "",
+      at: nowMs(), expiresAt: nowMs() + PREPARED_TTL_MS, session: clean
+    }), PREPARED_KEY);
+  } catch (e) { /* 缓存失败不阻断 */ }
+}
+function preparedCacheFor(state, mode, account) {
+  const cache = readPreparedCache();
+  if (!cache || cache.mode !== mode) return null;
+  if (account && cache.accountId && cache.accountId !== String(account.id)) {
+    return null;
+  }
+  if (nowMs() > Number(cache.expiresAt || 0)) return null;
+  return cache;
+}
+/* 预热（仅 ProxyPin）：在面板/MPay 请求内完成 prepare 后再 $done。
+   ProxyPin context.session 是 JSON 快照、脚本正常返回后整表写回，
+   后台完成再改 session 不会同步到下一请求；全局变量在 runtime 池
+   （4 个实例、每请求整脚本重新 evaluate）间也不可靠。所以预热
+   必须在触发请求的生命周期内完成，缓存随 session 写回 + 文件落盘，
+   uni_sauth 才能同步命中。其余平台不改变原异步 prepare 行为。
+   done(ok) 必回调一次；缓存新鲜/无账号/非 ProxyPin 时同步回调。 */
+function maybeWarmup(state, reason, done) {
+  const finish = function (ok) { if (done) done(!!ok); };
+  try {
+    if (PLATFORM_ID !== "proxypin") { finish(false); return false; }
+    const mode = state.activeMode || "ios";
+    if (mode === "ios" || mode === "official" || !CHANNELS[mode]) {
+      finish(false); return false;
+    }
+    const account = selectedAccount(state, mode);
+    if (!account || !account.cred || !Object.keys(account.cred).length) {
+      finish(false); return false;
+    }
+    const cache = preparedCacheFor(state, mode, account);
+    if (cache && nowMs() - Number(cache.at || 0) < PREPARED_FRESH_MS) {
+      finish(true); return false;
+    }
+    recordMpayDiag(state, { warmupStage: "started",
+      warmupReason: String(reason || "") });
+    const ctx = makeCtx(state);
+    let called = false;
+    const cb = function (err, session) {
+      if (called) return;
+      called = true;
+      if (err || !session) {
+        recordDiag(state, mode, false, (err && err.stage) || "warmup",
+          (err && err.message) || "预热失败");
+        recordMpayDiag(state, { warmupStage: "failed" });
+        saveState(state);
+        finish(false);
+        return;
+      }
+      writePreparedCache(mode, account, session);
+      recordDiag(state, mode, true, "warmup", "会话已预热缓存");
+      recordMpayDiag(state, { warmupStage: "ready" });
+      saveState(state);
+      finish(true);
+    };
+    try { CHANNELS[mode].prepare(ctx, account, cb); }
+    catch (e) {
+      cb({ stage: "warmup", message: String(e && e.message || e) }, null);
+    }
+    return true;
+  } catch (e) { finish(false); return false; }
+}
+
 /* ---------------- uni_sauth request ---------------- */
 
 function handleUniSauthRequest(req, urlInfo, pathGameId) {
@@ -983,6 +1083,40 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
       uniSauthReason: "" });
     saveState(state);
     $done({ url: req.url, method: method, headers: headers, body: newBody });
+  };
+
+  const applySessionRewrite = function (session) {
+    const loginCh = session.loginChannel || mode;
+    const appCh = session.appChannel || loginCh;
+    applyRewrite(function (b) {
+      b.platform = "ad";
+      b.login_channel = loginCh;
+      b.app_channel = appCh;
+      b.source_app_channel = appCh;
+      b.source_platform = "ad";
+      b.sdkuid = String(session.uid);
+      b.sessionid = String(session.session);
+      if (session.sdkVersion) b.sdk_version = session.sdkVersion;
+      else delete b.sdk_version;
+      if (session.extraReq) {
+        for (const k in session.extraReq) b[k] = session.extraReq[k];
+      }
+      delete b.channel_gameid;
+      if (typeof b.sdk_ext_info === "string" && b.sdk_ext_info) {
+        const ext = safeJson(b.sdk_ext_info, null);
+        if (isPlainObject(ext)) {
+          ext.app_channel = appCh;
+          ext.cp = "a";
+          b.sdk_ext_info = JSON.stringify(ext);
+        } else {
+          delete b.sdk_ext_info;
+        }
+      }
+    }, { kind: "channel", channel: loginCh, appChannel: appCh,
+      uid: String(session.uid), sessionToken: String(session.session),
+      extraSeed: session.extraSeed || {},
+      strictUrlEncodeValues: !!session.strictUrlEncodeValues,
+      escapeSlash: !!session.escapeSlash });
   };
 
   // 真扫码捕获（exchange 阶段写入，30 秒有效）
@@ -1088,6 +1222,25 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
     finishPassthrough(state, mode, "渠道未就绪");
     return;
   }
+  if (PLATFORM_ID === "proxypin") {
+    // r6 同步路径：只读预热缓存同步改写，绝不在 uni_sauth 里 await
+    // 网络续期（r5 实测定时器竞速在 ProxyPin 环境未生效，仍挂满
+    // 30 秒）。缓存缺失/过期快速透传并触发后台预热，下一次登录
+    // （或先开面板预热）即可命中。
+    const cache = preparedCacheFor(state, mode, account);
+    if (cache) {
+      recordDiag(state, mode, true, "prepare", "命中预热缓存同步改写");
+      recordMpayDiag(state, { uniSauthPrepareMs: 0,
+        uniSauthPrepareAttempts: 0, warmupStage: "hit" });
+      applySessionRewrite(cache.session);
+      return;
+    }
+    recordDiag(state, mode, false, "warmup",
+      "预热缓存缺失/过期，快速透传；请先开面板预热或重进游戏触发 MPay 预热");
+    recordMpayDiag(state, { warmupStage: "miss" });
+    finishPassthrough(state, mode, "预热缓存缺失，请先开面板预热后重试");
+    return;
+  }
   const ctx = makeCtx(state);
   let prepareDone = false;
   let prepareAttempts = 0;
@@ -1123,37 +1276,8 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
       return;
     }
     recordDiag(state, mode, true, "prepare", "会话已准备");
-    const loginCh = session.loginChannel || mode;
-    const appCh = session.appChannel || loginCh;
-    applyRewrite(function (b) {
-      b.platform = "ad";
-      b.login_channel = loginCh;
-      b.app_channel = appCh;
-      b.source_app_channel = appCh;
-      b.source_platform = "ad";
-      b.sdkuid = String(session.uid);
-      b.sessionid = String(session.session);
-      if (session.sdkVersion) b.sdk_version = session.sdkVersion;
-      else delete b.sdk_version;
-      if (session.extraReq) {
-        for (const k in session.extraReq) b[k] = session.extraReq[k];
-      }
-      delete b.channel_gameid;
-      if (typeof b.sdk_ext_info === "string" && b.sdk_ext_info) {
-        const ext = safeJson(b.sdk_ext_info, null);
-        if (isPlainObject(ext)) {
-          ext.app_channel = appCh;
-          ext.cp = "a";
-          b.sdk_ext_info = JSON.stringify(ext);
-        } else {
-          delete b.sdk_ext_info;
-        }
-      }
-    }, { kind: "channel", channel: loginCh, appChannel: appCh,
-      uid: String(session.uid), sessionToken: String(session.session),
-      extraSeed: session.extraSeed || {},
-      strictUrlEncodeValues: !!session.strictUrlEncodeValues,
-      escapeSlash: !!session.escapeSlash });
+    writePreparedCache(mode, account, session);
+    applySessionRewrite(session);
   };
   const runPrepare = function () {
     prepareAttempts++;
@@ -1347,6 +1471,13 @@ function handleMpayLoginMethodsResponse(req, resp, rawGameId) {
   }
   // ma75 例外：不设置 select_platform / qrcode_select_platform / select_platforms
   saveState(state);
+  if (ready) {
+    maybeWarmup(state, "login_methods", function () {
+      saveState(state);
+      $done({ body: JSON.stringify(data) });
+    });
+    return;
+  }
   $done({ body: JSON.stringify(data) });
 }
 
@@ -1389,6 +1520,13 @@ function handleMpayConfigResponse(req, resp, rawGameId) {
     }
   }
   saveState(state);
+  if (bridgeReady(state)) {
+    maybeWarmup(state, "config", function () {
+      saveState(state);
+      $done({ body: JSON.stringify(data) });
+    });
+    return;
+  }
   $done({ body: JSON.stringify(data) });
 }
 
@@ -1448,7 +1586,10 @@ function handleMpayCreateLoginResponse(req, resp, urlInfo) {
     gameId: gameId, bridgeReady: true, uuidArmed: true, queryConfirmed: false,
     reason: "" });
   saveState(state);
-  $done({ body: JSON.stringify(obj) });
+  maybeWarmup(state, "create_login", function () {
+    saveState(state);
+    $done({ body: JSON.stringify(obj) });
+  });
 }
 
 function handleMpayQrQueryResponse(req, resp, urlInfo) {
@@ -1493,7 +1634,10 @@ function handleMpayQrQueryResponse(req, resp, urlInfo) {
     gameId: GAME_ID, bridgeReady: true, uuidArmed: true, queryConfirmed: true,
     reason: "" });
   saveState(state);
-  $done({ body: JSON.stringify(obj) });
+  maybeWarmup(state, "qrcode_query", function () {
+    saveState(state);
+    $done({ body: JSON.stringify(obj) });
+  });
 }
 
 /* SAUTH_JSON 柔性解码：对象 / JSON 串 / 带引号 / URL 编码 / base64 变体。 */
@@ -1611,7 +1755,10 @@ function handleMpayExchangeResponse(req, resp, urlInfo) {
   recordMpayDiag(state, { stage: "exchange_token_response", httpStatus: status,
     gameId: GAME_ID, bridgeReady: true, exchangeVia: via });
   saveState(state);
-  $done({ status: 200, headers: headers, body: JSON.stringify(payload) });
+  maybeWarmup(state, "exchange", function () {
+    saveState(state);
+    $done({ status: 200, headers: headers, body: JSON.stringify(payload) });
+  });
 }
 
 /* users/* 其余接口：请求侧本地应答桥接用户（exchange_token 已在分发层排除）。 */
@@ -6731,7 +6878,7 @@ function renderPanelHtml() {
 'lines.push("exchange "+(md.exchangeVia||"-")+" · uni_sauth 签名 "+(md.uniSauthSign||"-")+',
 '(md.uniSauthBackfill?" · 回填 "+md.uniSauthBackfill:""));',
 'if(md.reason)lines.push("未确认原因："+md.reason);',
-'if(md.uniSauthResult)lines.push("uni_sauth "+md.uniSauthResult+" · 模式 "+(md.uniSauthMode||"-")+(md.uniSauthReason?" · "+md.uniSauthReason:"")+(md.uniSauthTsAgeSec!=null?" · 时间戳年龄 "+md.uniSauthTsAgeSec+"s":"")+(md.uniSauthCount?" · 第"+md.uniSauthCount+"次":"")+(md.uniSauthPrepareMs!=null?" · prepare "+md.uniSauthPrepareMs+"ms/"+(md.uniSauthPrepareAttempts||1)+"次尝试":""));',
+'if(md.uniSauthResult)lines.push("uni_sauth "+md.uniSauthResult+" · 模式 "+(md.uniSauthMode||"-")+(md.uniSauthReason?" · "+md.uniSauthReason:"")+(md.uniSauthTsAgeSec!=null?" · 时间戳年龄 "+md.uniSauthTsAgeSec+"s":"")+(md.uniSauthCount?" · 第"+md.uniSauthCount+"次":"")+(md.uniSauthPrepareMs!=null?" · prepare "+md.uniSauthPrepareMs+"ms/"+(md.uniSauthPrepareAttempts||1)+"次尝试":"")+(md.warmupStage?" · 预热 "+md.warmupStage:""));',
 'if(md.ppStore||md.ppAdapterError||md.ppCoreError||md.ppCoreTimeout)lines.push("ProxyPin 存储 "+(md.ppStore||"-")+(md.ppStoreError?" ("+md.ppStoreError+")":"")+(md.ppStoreFlushError?" · 落盘失败 "+md.ppStoreFlushError:"")+(md.ppAdapterError?" · 适配层异常 "+md.ppAdapterError:"")+(md.ppCoreError?" · 核心异常 "+md.ppCoreError:"")+(md.ppCoreTimeout?" · 核心超时 "+md.ppCoreTimeout:""))}',
 '$("diag").textContent=lines.join("\\n");',
 'bind()}',
@@ -7049,7 +7196,12 @@ function handlePanelApi(req, urlInfo, apiPath) {
   const params = method === "GET" ? parseQuery(urlInfo.query)
     : (safeJson(req.body || "{}", {}) || {});
 
-  if (apiPath === "/api/status") { jsonResponse(200, statusPayload(state)); return; }
+  if (apiPath === "/api/status") {
+    maybeWarmup(state, "panel_status", function () {
+      jsonResponse(200, statusPayload(state));
+    });
+    return;
+  }
 
   if (apiPath === "/api/mode") {
     const mode = String(params.mode || "");
@@ -7062,7 +7214,9 @@ function handlePanelApi(req, urlInfo, apiPath) {
     }
     saveState(state);
     // 切模式不发系统通知，只保留登录成功通知
-    jsonResponse(200, statusPayload(state));
+    maybeWarmup(state, "panel_mode", function () {
+      jsonResponse(200, statusPayload(state));
+    });
     return;
   }
 
@@ -7103,9 +7257,11 @@ function handlePanelApi(req, urlInfo, apiPath) {
         saveState(state);
         notify("Sky Multi-Channel Login",
           "已保存" + adapter.name + "账号" + (saved.nick ? "：" + saved.nick : ""));
-        jsonResponse(200, { ok: true, status: "done",
-          account: { uid: saved.uid, nick: saved.nick },
-          payload: statusPayload(state) });
+        maybeWarmup(state, "panel_login_done", function () {
+          jsonResponse(200, { ok: true, status: "done",
+            account: { uid: saved.uid, nick: saved.nick },
+            payload: statusPayload(state) });
+        });
         return;
       }
       jsonResponse(200, { ok: true, kind: result.kind || adapter.loginKind,
@@ -7186,7 +7342,9 @@ function handlePanelApi(req, urlInfo, apiPath) {
       }
     }
     saveState(state);
-    jsonResponse(200, statusPayload(state));
+    maybeWarmup(state, "panel_select", function () {
+      jsonResponse(200, statusPayload(state));
+    });
     return;
   }
 
@@ -7218,8 +7376,11 @@ function handlePanelApi(req, urlInfo, apiPath) {
           if (state.selected[channelId] === oldId) state.selected[channelId] = account.id;
           recordDiag(state, channelId, true, "subselect", "小号已切换");
           saveState(state);
-          jsonResponse(200, { ok: true, message: "小号已切换",
-            payload: statusPayload(state) });
+          try { $persistentStore.write("", PREPARED_KEY); } catch (e) {}
+          maybeWarmup(state, "panel_subselect", function () {
+            jsonResponse(200, { ok: true, message: "小号已切换",
+              payload: statusPayload(state) });
+          });
         });
     } catch (e) {
       jsonResponse(200, { ok: false, error: String(e && e.message || e) });
@@ -7281,6 +7442,7 @@ function handlePanelApi(req, urlInfo, apiPath) {
           return;
         }
         account.updatedAt = nowMs();
+        writePreparedCache(channelId, account, session);
         finishVerify("valid", "");
       });
     } catch (e) {
@@ -7814,8 +7976,93 @@ function ppLocalKey(request) {
     ppRequestUrl(request);
 }
 
+
+/* r6 同步直通：uni_sauth 不进串行队列、不 await
+   存储加载与落盘。r5 实测 ProxyPin 环境定时器竞速未生效，任何 await
+   （队列前序、File 读写、prepare 网络）都可能把请求挂满 30 秒。
+   同步核心直接跑 main() 并捕获 $done；未同步完成的按透传处理，
+   迟到 $done 按代际隔离。落盘改为后台 fire-and-forget。 */
+function ppEnsureCacheSync(context) {
+  try {
+    const session = ppSession(context);
+    if (session.__skyStore && typeof session.__skyStore === "object") {
+      PP_CACHE = session.__skyStore;
+      if (!session.__skyStoreLoaded) {
+        // 后台加载文件合并进 session 缓存，不阻塞当前请求；
+        // __skyStoreLoaded 由 ppLoad 自己置位，防重复加载
+        ppLoad(context).catch(function () {});
+      }
+      return;
+    }
+    session.__skyStore = {};
+    PP_CACHE = session.__skyStore;
+    ppLoad(context).catch(function () {});
+  } catch (e) { if (!PP_CACHE) PP_CACHE = {}; }
+}
+function ppFlushBackground() {
+  try {
+    const r = ppFlush();
+    if (r && typeof r.catch === "function") r.catch(function () {});
+  } catch (e) { /* ignore */ }
+}
+function ppRunCoreSync(phase, reqObj, respObj) {
+  const prevReq = globalThis.$request;
+  const prevResp = globalThis.$response;
+  const prevScript = globalThis.$script;
+  const prevDone = globalThis.$done;
+  let result = null;
+  let doneCalled = false;
+  const doneFn = function (r) {
+    if (globalThis.$done !== doneFn) return;
+    if (!doneCalled) { doneCalled = true; result = r || {}; }
+  };
+  globalThis.$request = reqObj;
+  if (respObj) globalThis.$response = respObj;
+  else delete globalThis.$response;
+  globalThis.$script = { type: phase };
+  globalThis.$done = doneFn;
+  try { main(); } catch (e) {
+    ppDiag({ ppCoreError: phase + ": " + ppErrText(e) });
+  } finally {
+    // 恢复全局，避免串扰仍在异步等待的队列核心（登录/检测）
+    if (prevReq === undefined) delete globalThis.$request;
+    else globalThis.$request = prevReq;
+    if (prevResp === undefined) delete globalThis.$response;
+    else globalThis.$response = prevResp;
+    if (prevScript === undefined) delete globalThis.$script;
+    else globalThis.$script = prevScript;
+    if (prevDone === undefined) delete globalThis.$done;
+    else globalThis.$done = prevDone;
+  }
+  if (!doneCalled) {
+    ppDiag({ ppSyncNotDone: phase });
+    return {};
+  }
+  return result || {};
+}
+function ppIsSyncTarget(request, phase) {
+  // 只有 uni_sauth 同步直通；面板/MPay 需在请求内完成预热 prepare
+  // 后再返回（session 写回才包含预热缓存），走串行队列异步路径。
+  try {
+    return /\/sdk\/uni_sauth$/.test(String((request && request.path) || ""));
+  } catch (e) { return false; }
+}
+
 async function ppOnRequest(context, request) {
   if (!ppIsTargetRequest(request)) return request;
+  if (ppIsSyncTarget(request, "request")) {
+    ppEnsureCacheSync(context);
+    const syncReq = {
+      url: ppRequestUrl(request),
+      method: String(request.method || "GET"),
+      headers: request.headers || {},
+      body: typeof request.body === "string" ? request.body : ""
+    };
+    const syncResult = ppRunCoreSync("request", syncReq, null);
+    ppApplyRequestResult(context, request, syncResult);
+    ppFlushBackground();
+    return request;
+  }
   const startedAt = nowMs();
   const budget = ppBudgetFor(request, "request");
   await ppWithTimeout(ppLoad(context), 2000, "load");
@@ -7834,6 +8081,33 @@ async function ppOnRequest(context, request) {
 
 async function ppOnResponse(context, request, response) {
   if (!ppIsTargetRequest(request)) return response;
+  if (ppIsSyncTarget(request, "response")) {
+    ppEnsureCacheSync(context);
+    const sess = ppSession(context);
+    const lkey = (context && context.__skyLocalKey) || ppLocalKey(request);
+    const lqueue = sess.__skyLocalMap && sess.__skyLocalMap[lkey];
+    const local = lqueue && lqueue.length ? lqueue.shift() : null;
+    if (local) {
+      ppApplyResponseResult(response, local);
+      ppFlushBackground();
+      return response;
+    }
+    const syncReq = {
+      url: ppRequestUrl(request),
+      method: String(request.method || "GET"),
+      headers: request.headers || {},
+      body: typeof request.body === "string" ? request.body : ""
+    };
+    const syncResp = {
+      status: Number(response.statusCode) || 0,
+      headers: response.headers || {},
+      body: typeof response.body === "string" ? response.body : ""
+    };
+    const syncResult = ppRunCoreSync("response", syncReq, syncResp);
+    ppApplyResponseResult(response, syncResult);
+    ppFlushBackground();
+    return response;
+  }
   const startedAt = nowMs();
   const budget = ppBudgetFor(request, "response");
   await ppWithTimeout(ppLoad(context), 2000, "load");
@@ -7872,7 +8146,7 @@ async function onRequest(context, request) {
     // 放行原请求保网络，但异常必须留痕：未改写的 uni_sauth 原样
     // 放行会被服务端校验拒绝，面板 diag 要能看到原因
     ppDiag({ ppAdapterError: "request: " + ppErrText(e) });
-    try { await ppFlush(); } catch (e2) { /* ignore */ }
+    ppFlushBackground();
     return request;
   }
 }
@@ -7881,7 +8155,7 @@ async function onResponse(context, request, response) {
   try { return await ppOnResponse(context, request, response); }
   catch (e) {
     ppDiag({ ppAdapterError: "response: " + ppErrText(e) });
-    try { await ppFlush(); } catch (e2) { /* ignore */ }
+    ppFlushBackground();
     return response;
   }
 }
