@@ -1758,7 +1758,7 @@ function m233SeedStore(extra) {
       !/^\s{6}script:/m.test(ov));
     check("覆写版本 1.8.0、同域脚本地址带 ?v=1.8.0 防缓存、interval 3600 与面板 query 入口",
       ov.includes("version: 1.8.0") &&
-      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r6") &&
+      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r7") &&
       !ov.includes("raw.githubusercontent") &&
       ov.includes("interval: 3600") && !ov.includes("interval: 21600") &&
       !ov.includes("muse.ai") && ov.includes("(?:/?(?:\\?.*)?|/api/.*)?$") &&
@@ -1789,18 +1789,18 @@ function m233SeedStore(extra) {
       !re.test("https://sky-multi-channel-login.com/") &&
       !re.test("https://sky-multi-channel-login.com/api/status") &&
       !re.test(base + "/sky-multi-channel-login.js") &&
-      !re.test(base + "/sky-multi-channel-login.js?v=1.8.0-r6") &&
+      !re.test(base + "/sky-multi-channel-login.js?v=1.8.0-r7") &&
       !re.test(base + "/sky-multi-channel-login.stoverride") &&
       !re.test(base + "/sky-multi-channel-login.plugin") &&
       !re.test(base + "/sky-multi-channel-login.sgmodule") &&
       !re.test(base + "/README.md") && !re.test(base + "/index.html"));
     // 脚本内判定双保险：旧规则误送静态文件进来也直接放行
     const dl = await runScenario({ request: {
-      url: base + "/sky-multi-channel-login.js?v=1.8.0-r6", method: "GET", headers: {} } });
+      url: base + "/sky-multi-channel-login.js?v=1.8.0-r7", method: "GET", headers: {} } });
     check("同域带 ?v= 脚本下载请求脚本内放行",
       Object.keys(dl.result).length === 0);
     check("带 ?v=1.8.0 脚本地址面板正则与 isPanelRequest 均不拦截",
-      !re.test(base + "/sky-multi-channel-login.js?v=1.8.0-r6") &&
+      !re.test(base + "/sky-multi-channel-login.js?v=1.8.0-r7") &&
       Object.keys(dl.result).length === 0 &&
       SCRIPT.includes('var VERSION = "1.8.0"') &&
       !SCRIPT.includes("axing" + "817") && !SCRIPT.includes("AXING" + "817"));
@@ -1892,16 +1892,16 @@ function m233SeedStore(extra) {
     const ovMatches = [...ov2.matchAll(/- match: (.+)/g)].map(m => m[1].trim());
     const pluginRules = plugin.split("\n").filter(l => l.startsWith("http-"));
     const srRules = sgmod.split("\n").filter(l => l.startsWith("sky-"));
-    check("Loon 插件 11 条规则与覆写对应、script-path 全带 ?v=1.8.0-r6",
+    check("Loon 插件 11 条规则与覆写对应、script-path 全带 ?v=1.8.0-r7",
       pluginRules.length === 11 &&
       ovMatches.every(pat => plugin.includes(pat.replace(/\//g, "\\/"))) &&
       plugin.includes('argument="platform=loon"') &&
-      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.8\.0-r6/g) || []).length === 11 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
-    check("小火箭模块 11 条规则与覆写对应、script-path 全带 ?v=1.8.0-r6",
+      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.8\.0-r7/g) || []).length === 11 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
+    check("小火箭模块 11 条规则与覆写对应、script-path 全带 ?v=1.8.0-r7",
       srRules.length === 11 &&
       ovMatches.every(pat => sgmod.includes("pattern=" + pat + ",")) &&
       sgmod.includes("argument=platform=shadowrocket") &&
-      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.8\.0-r6/g) || []).length === 11 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
+      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.8\.0-r7/g) || []).length === 11 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
     const hosts6 = [
       "mgbsdk.matrix.netease.com", "beisuye.github.io",
       "mgb-g37.unisdk.netease.com",
@@ -1975,7 +1975,7 @@ function m233SeedStore(extra) {
     const statusPayload = JSON.parse(statusResp.body);
     check("ProxyPin 状态接口平台标识",
       statusPayload.ok && statusPayload.platform === "proxypin" &&
-      statusPayload.build === "1.8.0-r6");
+      statusPayload.build === "1.8.0-r7");
     const settingsReq = { method: "POST", host: "beisuye.github.io",
       path: "/sky-multi-channel-login/api/settings", queries: {},
       headers: { "Content-Type": "application/json" },
@@ -2021,7 +2021,7 @@ function m233SeedStore(extra) {
       ppRule.url.some(u => u.includes("beisuye.github.io/sky-multi-channel-login")) &&
       ppRule.url.some(u => u.includes("service.mkey.163.com")) &&
       ppRule.remoteUrl ===
-        "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r6" &&
+        "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r7" &&
       ppRule.script === SCRIPT);
     const ppFilesBefore = ppFiles.size;
     const otherReq = { method: "POST", host: "example.com",
@@ -2058,116 +2058,74 @@ function m233SeedStore(extra) {
     await pp.onResponse(ppCtx, rwReq, rwResp);
     check("ProxyPin 本地应答替换响应同步 rawBody",
       Buffer.from(rwResp.rawBody).toString() === rwResp.body);
-    // r4：ProxyPin uni_sauth 改写路径 rawBody 同步 + 时间戳新鲜
+    // 对齐原版：uni_sauth 请求阶段 await prepare 现场改写，
+    // rawBody 同步 + 时间戳刷新；fetch 为 fetchDirect 形态
     ppFiles.clear();
     ppFiles.set("/app-support/sky_multi_channel_login_store.json",
       JSON.stringify(bridgeStore()));
-    const pp3 = makePpSandbox();
+    const ppFetchSeen = [];
+    const pp3 = makePpSandbox({
+      fetch: (url, opts) => {
+        ppFetchSeen.push({ url: String(url), opts });
+        return Promise.resolve({ status: 200, headers: {},
+          text: async () => supersetBody(String(url)) });
+      }
+    });
     const sauthReq = uniSauthRequest(baseBody);
-    // r6：uni_sauth 只读预热缓存同步改写，先开面板触发后台预热
     const pp3Ctx = { session: {} };
-    const pp3StatusReq = { method: "POST", host: "beisuye.github.io",
-      path: "/sky-multi-channel-login/api/status", queries: {},
-      headers: { "Content-Type": "application/json" }, body: "{}" };
-    await pp3.onRequest(pp3Ctx, pp3StatusReq);
-    await new Promise(r => setTimeout(r, 80));
     const ppSauthReq = { method: "POST", host: "mgbsdk.matrix.netease.com",
       path: "/ma75/sdk/uni_sauth", queries: {},
       headers: Object.assign({}, sauthReq.headers),
       body: sauthReq.body,
       rawBody: Array.from(Buffer.from(sauthReq.body)) };
     await pp3.onRequest(pp3Ctx, ppSauthReq);
-    check("ProxyPin uni_sauth 命中预热缓存同步改写 rawBody 且时间戳刷新",
+    check("ProxyPin uni_sauth 现场 prepare 改写 rawBody 且时间戳刷新",
       JSON.parse(ppSauthReq.body).login_channel === "huawei" &&
       Buffer.from(ppSauthReq.rawBody).toString() === ppSauthReq.body &&
       Math.abs(Number(ppSauthReq.headers["X-Gas-Timestamp"]) -
         Math.floor(Date.now() / 1000)) <= 5);
+    check("ProxyPin fetchDirect 形态（无 redirect/signal、字符串 body、删 hop 头）",
+      ppFetchSeen.length > 0 && ppFetchSeen.every(x =>
+        !("redirect" in x.opts) && !("signal" in x.opts) &&
+        (x.opts.body === undefined || typeof x.opts.body === "string") &&
+        !Object.keys(x.opts.headers).some(k =>
+          /^(content-length|connection|host)$/i.test(k))));
     check("ProxyPin 异常输入放行不中断",
       (await pp.onRequest(null, null)) === null &&
       (await pp.onResponse(null, null, otherResp)) === otherResp);
-    // r5：prepare 异步链永不 resolve（实测 uni_sauth 挂满 30 秒被杀）
-    // 时必须在预算内快速透传，且队列不堵后续请求
+    // 面板检测预热缓存后，prepare 网络失败退回缓存改写（原版退缓存）
+    await new Promise(r => setTimeout(r, 100));
     ppFiles.clear();
     ppFiles.set("/app-support/sky_multi_channel_login_store.json",
       JSON.stringify(bridgeStore()));
-    const ppHang = makePpSandbox({
-      noTimers: true,
-      fetch: () => new Promise(() => {})
-    });
-    const hangReq = { method: "POST", host: "mgbsdk.matrix.netease.com",
-      path: "/ma75/sdk/uni_sauth", queries: {},
-      headers: Object.assign({}, sauthReq.headers),
-      body: sauthReq.body,
-      rawBody: Array.from(Buffer.from(sauthReq.body)) };
-    const hangStarted = Date.now();
-    const hangOut = await Promise.race([
-      ppHang.onRequest({ session: {} }, hangReq),
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("hang test timeout")), 3000))
-    ]);
-    check("ProxyPin 缓存缺失且 prepare 永不返回/无定时器时同步快速透传",
-      hangOut === hangReq &&
-      JSON.parse(hangReq.body).login_channel === "netease" &&
-      Date.now() - hangStarted < 3000);
-    // 面板预热在请求内完成（fetch 挂起时面板请求挂起属预期），
-    // 但 uni_sauth 同步直通不被队列/预热堵住，快速透传
-    const hangReq2 = { method: "POST", host: "mgbsdk.matrix.netease.com",
-      path: "/ma75/sdk/uni_sauth", queries: {},
-      headers: Object.assign({}, sauthReq.headers),
-      body: sauthReq.body };
-    const statusReq2 = { method: "POST", host: "beisuye.github.io",
-      path: "/sky-multi-channel-login/api/status", queries: {},
-      headers: { "Content-Type": "application/json" }, body: "{}" };
-    const queueStarted = Date.now();
-    const statusCtx2 = { session: {} };
-    ppHang.onRequest(statusCtx2, statusReq2); // 预热挂起，不 await
-    await new Promise(r => setTimeout(r, 50));
-    await Promise.race([
-      ppHang.onRequest({ session: {} }, hangReq2),
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("queue test timeout")), 3000))
-    ]);
-    check("ProxyPin uni_sauth 同步直通不被挂起预热堵住",
-      Date.now() - queueStarted < 3000 &&
-      JSON.parse(hangReq2.body).login_channel === "netease");
-    // r6：预热成功后即使后续 fetch 永不返回、无定时器，
-    // uni_sauth 仍同步命中缓存改写（不 await 网络）
-    await new Promise(r => setTimeout(r, 100)); // 等后台落盘竞态 settle
-    ppFiles.clear();
-    ppFiles.set("/app-support/sky_multi_channel_login_store.json",
-      JSON.stringify(bridgeStore()));
-    let ppWarmFetchHang = false;
+    let ppWarmFetchFail = false;
     const ppWarm = makePpSandbox({
-      noTimers: true,
-      fetch: (url) => ppWarmFetchHang
-        ? new Promise(() => {})
+      fetch: (url) => ppWarmFetchFail
+        ? Promise.reject(new Error("network down"))
         : Promise.resolve({ status: 200, headers: {},
             text: async () => supersetBody(String(url)) })
     });
     const ppWarmCtx = { session: {} };
-    const ppWarmStatusReq = { method: "POST", host: "beisuye.github.io",
-      path: "/sky-multi-channel-login/api/status", queries: {},
-      headers: { "Content-Type": "application/json" }, body: "{}" };
-    await ppWarm.onRequest(ppWarmCtx, ppWarmStatusReq);
-    await new Promise(r => setTimeout(r, 80));
-    ppWarmFetchHang = true;
+    const ppVerifyReq = { method: "POST", host: "beisuye.github.io",
+      path: "/sky-multi-channel-login/api/account/verify", queries: {},
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ channel: "huawei" }) };
+    await ppWarm.onRequest(ppWarmCtx, ppVerifyReq);
+    const ppVerifyResp = { statusCode: 404, headers: {}, body: "not found" };
+    await ppWarm.onResponse(ppWarmCtx, ppVerifyReq, ppVerifyResp);
+    ppWarmFetchFail = true;
     const ppWarmSauthReq = { method: "POST",
       host: "mgbsdk.matrix.netease.com",
       path: "/ma75/sdk/uni_sauth", queries: {},
       headers: Object.assign({}, sauthReq.headers),
       body: sauthReq.body,
       rawBody: Array.from(Buffer.from(sauthReq.body)) };
-    const ppWarmStarted = Date.now();
-    await Promise.race([
-      ppWarm.onRequest(ppWarmCtx, ppWarmSauthReq),
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("warm sync timeout")), 3000))
-    ]);
-    check("ProxyPin 预热后 fetch 挂起仍同步改写 uni_sauth",
+    await ppWarm.onRequest(ppWarmCtx, ppWarmSauthReq);
+    check("ProxyPin 检测预热后 prepare 失败退回缓存改写",
+      JSON.parse(ppVerifyResp.body).ok === true &&
       JSON.parse(ppWarmSauthReq.body).login_channel === "huawei" &&
       Buffer.from(ppWarmSauthReq.rawBody).toString() ===
-        ppWarmSauthReq.body &&
-      Date.now() - ppWarmStarted < 3000);
+        ppWarmSauthReq.body);
   }
 
 

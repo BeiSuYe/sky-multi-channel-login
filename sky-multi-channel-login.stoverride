@@ -5,7 +5,7 @@ openUrl: https://beisuye.github.io/sky-multi-channel-login/
 
 script-providers:
   sky-multi-channel-login:
-    url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r6
+    url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r7
     interval: 3600
 
 http:

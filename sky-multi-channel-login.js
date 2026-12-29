@@ -12,7 +12,7 @@
 "use strict";
 
 var VERSION = "1.8.0";
-var BUILD = "1.8.0-r6"; // 小修构建标识，面板自检显示，确认是否拉到新脚本
+var BUILD = "1.8.0-r7"; // 小修构建标识，面板自检显示，确认是否拉到新脚本
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
@@ -979,58 +979,6 @@ function preparedCacheFor(state, mode, account) {
   if (nowMs() > Number(cache.expiresAt || 0)) return null;
   return cache;
 }
-/* 预热（仅 ProxyPin）：在面板/MPay 请求内完成 prepare 后再 $done。
-   ProxyPin context.session 是 JSON 快照、脚本正常返回后整表写回，
-   后台完成再改 session 不会同步到下一请求；全局变量在 runtime 池
-   （4 个实例、每请求整脚本重新 evaluate）间也不可靠。所以预热
-   必须在触发请求的生命周期内完成，缓存随 session 写回 + 文件落盘，
-   uni_sauth 才能同步命中。其余平台不改变原异步 prepare 行为。
-   done(ok) 必回调一次；缓存新鲜/无账号/非 ProxyPin 时同步回调。 */
-function maybeWarmup(state, reason, done) {
-  const finish = function (ok) { if (done) done(!!ok); };
-  try {
-    if (PLATFORM_ID !== "proxypin") { finish(false); return false; }
-    const mode = state.activeMode || "ios";
-    if (mode === "ios" || mode === "official" || !CHANNELS[mode]) {
-      finish(false); return false;
-    }
-    const account = selectedAccount(state, mode);
-    if (!account || !account.cred || !Object.keys(account.cred).length) {
-      finish(false); return false;
-    }
-    const cache = preparedCacheFor(state, mode, account);
-    if (cache && nowMs() - Number(cache.at || 0) < PREPARED_FRESH_MS) {
-      finish(true); return false;
-    }
-    recordMpayDiag(state, { warmupStage: "started",
-      warmupReason: String(reason || "") });
-    const ctx = makeCtx(state);
-    let called = false;
-    const cb = function (err, session) {
-      if (called) return;
-      called = true;
-      if (err || !session) {
-        recordDiag(state, mode, false, (err && err.stage) || "warmup",
-          (err && err.message) || "预热失败");
-        recordMpayDiag(state, { warmupStage: "failed" });
-        saveState(state);
-        finish(false);
-        return;
-      }
-      writePreparedCache(mode, account, session);
-      recordDiag(state, mode, true, "warmup", "会话已预热缓存");
-      recordMpayDiag(state, { warmupStage: "ready" });
-      saveState(state);
-      finish(true);
-    };
-    try { CHANNELS[mode].prepare(ctx, account, cb); }
-    catch (e) {
-      cb({ stage: "warmup", message: String(e && e.message || e) }, null);
-    }
-    return true;
-  } catch (e) { finish(false); return false; }
-}
-
 /* ---------------- uni_sauth request ---------------- */
 
 function handleUniSauthRequest(req, urlInfo, pathGameId) {
@@ -1223,39 +1171,29 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
     return;
   }
   if (PLATFORM_ID === "proxypin") {
-    // r6 同步路径：只读预热缓存同步改写，绝不在 uni_sauth 里 await
-    // 网络续期（r5 实测定时器竞速在 ProxyPin 环境未生效，仍挂满
-    // 30 秒）。缓存缺失/过期快速透传并触发后台预热，下一次登录
-    // （或先开面板预热）即可命中。
+    // 对齐原版机制：uni_sauth 请求阶段 await 渠道 prepare 现场换
+    // 短效 session（原版同样如此）。仅当面板检测刚预热的缓存很新
+    // （60 秒内）时直接命中省一次网络；其余走下方 prepare，
+    // prepare 失败时再退回 180 秒内缓存（原版多数渠道失败退缓存）。
     const cache = preparedCacheFor(state, mode, account);
-    if (cache) {
-      recordDiag(state, mode, true, "prepare", "命中预热缓存同步改写");
+    if (cache && nowMs() - Number(cache.at || 0) < PREPARED_FRESH_MS) {
+      recordDiag(state, mode, true, "prepare", "命中预热缓存改写");
       recordMpayDiag(state, { uniSauthPrepareMs: 0,
         uniSauthPrepareAttempts: 0, warmupStage: "hit" });
       applySessionRewrite(cache.session);
       return;
     }
-    recordDiag(state, mode, false, "warmup",
-      "预热缓存缺失/过期，快速透传；请先开面板预热或重进游戏触发 MPay 预热");
-    recordMpayDiag(state, { warmupStage: "miss" });
-    finishPassthrough(state, mode, "预热缓存缺失，请先开面板预热后重试");
-    return;
   }
   const ctx = makeCtx(state);
   let prepareDone = false;
   let prepareAttempts = 0;
   const prepareStartedAt = nowMs();
-  // r5：prepare 总预算。ProxyPin onRequest 有 30 秒硬上限，实测 prepare
-  // 异步链偶发不 resolve 时整条 uni_sauth 被杀（status=-1/30025ms）；
-  // 预算内未完成就快速透传放行，绝不挂满。重试只在快速失败时进行，
-  // 与总预算协调，避免 r4 重试把等待叠到 60 秒。三平台规则 timeout=20，
-  // 预算 15 秒同样留余量。
-  const prepareBudgetMs = PLATFORM_ID === "proxypin" ? 9000 : 15000;
-  let prepareTimer = null;
+  // 对齐原版：prepare 不设 setTimeout 竞速（ProxyPin 引擎 timer/
+  // clearTimeout 不可靠，原版 v2.1.3 专门修过 clearTimeout 死锁；
+  // r5 竞速实测未生效）。fetch 自己 settle，失败重试一次后退缓存。
   const prepareCb = function (err, session) {
     if (prepareDone) return;
-    if ((err || !session) && prepareAttempts < 2 &&
-        nowMs() - prepareStartedAt < prepareBudgetMs / 2) {
+    if ((err || !session) && prepareAttempts < 2) {
       // 间歇修复（r4）：渠道续期偶发网络失败时原样透传桥身份请求必被
       // 服务端拒绝并弹通用失败；先自动重试一次 prepare 再决定透传。
       recordDiag(state, mode, false, (err && err.stage) || "prepare",
@@ -1264,12 +1202,18 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
       return;
     }
     prepareDone = true;
-    if (prepareTimer && typeof clearTimeout === "function") {
-      clearTimeout(prepareTimer);
-    }
     recordMpayDiag(state, { uniSauthPrepareMs: nowMs() - prepareStartedAt,
       uniSauthPrepareAttempts: prepareAttempts });
     if (err || !session) {
+      const fallback = PLATFORM_ID === "proxypin"
+        ? preparedCacheFor(state, mode, account) : null;
+      if (fallback) {
+        recordDiag(state, mode, true, "prepare",
+          "prepare 失败，退回预热缓存改写");
+        recordMpayDiag(state, { warmupStage: "fallback" });
+        applySessionRewrite(fallback.session);
+        return;
+      }
       recordDiag(state, mode, false, (err && err.stage) || "prepare",
         (err && err.message) || "准备会话失败");
       finishPassthrough(state, mode, "渠道会话准备失败");
@@ -1284,18 +1228,6 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
     try { adapter.prepare(ctx, account, prepareCb); }
     catch (e) { prepareCb({ stage: "prepare", message: String(e && e.message || e) }, null); }
   };
-  if (typeof setTimeout === "function") {
-    prepareTimer = setTimeout(function () {
-      if (prepareDone) return;
-      prepareDone = true;
-      recordDiag(state, mode, false, "prepare",
-        "prepare 超过总预算 " + prepareBudgetMs + "ms 未完成，快速透传");
-      recordMpayDiag(state, { uniSauthPrepareMs: nowMs() - prepareStartedAt,
-        uniSauthPrepareAttempts: prepareAttempts,
-        uniSauthPrepareTimeout: true });
-      finishPassthrough(state, mode, "渠道会话准备超时");
-    }, prepareBudgetMs);
-  }
   runPrepare();
 }
 
@@ -1471,13 +1403,6 @@ function handleMpayLoginMethodsResponse(req, resp, rawGameId) {
   }
   // ma75 例外：不设置 select_platform / qrcode_select_platform / select_platforms
   saveState(state);
-  if (ready) {
-    maybeWarmup(state, "login_methods", function () {
-      saveState(state);
-      $done({ body: JSON.stringify(data) });
-    });
-    return;
-  }
   $done({ body: JSON.stringify(data) });
 }
 
@@ -1520,13 +1445,6 @@ function handleMpayConfigResponse(req, resp, rawGameId) {
     }
   }
   saveState(state);
-  if (bridgeReady(state)) {
-    maybeWarmup(state, "config", function () {
-      saveState(state);
-      $done({ body: JSON.stringify(data) });
-    });
-    return;
-  }
   $done({ body: JSON.stringify(data) });
 }
 
@@ -1586,10 +1504,7 @@ function handleMpayCreateLoginResponse(req, resp, urlInfo) {
     gameId: gameId, bridgeReady: true, uuidArmed: true, queryConfirmed: false,
     reason: "" });
   saveState(state);
-  maybeWarmup(state, "create_login", function () {
-    saveState(state);
-    $done({ body: JSON.stringify(obj) });
-  });
+  $done({ body: JSON.stringify(obj) });
 }
 
 function handleMpayQrQueryResponse(req, resp, urlInfo) {
@@ -1634,10 +1549,7 @@ function handleMpayQrQueryResponse(req, resp, urlInfo) {
     gameId: GAME_ID, bridgeReady: true, uuidArmed: true, queryConfirmed: true,
     reason: "" });
   saveState(state);
-  maybeWarmup(state, "qrcode_query", function () {
-    saveState(state);
-    $done({ body: JSON.stringify(obj) });
-  });
+  $done({ body: JSON.stringify(obj) });
 }
 
 /* SAUTH_JSON 柔性解码：对象 / JSON 串 / 带引号 / URL 编码 / base64 变体。 */
@@ -1755,10 +1667,7 @@ function handleMpayExchangeResponse(req, resp, urlInfo) {
   recordMpayDiag(state, { stage: "exchange_token_response", httpStatus: status,
     gameId: GAME_ID, bridgeReady: true, exchangeVia: via });
   saveState(state);
-  maybeWarmup(state, "exchange", function () {
-    saveState(state);
-    $done({ status: 200, headers: headers, body: JSON.stringify(payload) });
-  });
+  $done({ status: 200, headers: headers, body: JSON.stringify(payload) });
 }
 
 /* users/* 其余接口：请求侧本地应答桥接用户（exchange_token 已在分发层排除）。 */
@@ -6719,6 +6628,7 @@ function renderPanelHtml() {
 "<div class=\"sub\">光·遇多渠道登入器</div></div>",
 "<a class=\"ghbtn\" href=\"https://github.com/BeiSuYe/sky-multi-channel-login\" target=\"_blank\" rel=\"noopener\">GitHub ↗</a></div>",
 "<div class=\"gamerow\"><span class=\"gamepill\">光·遇<span class=\"gbadge\" id=\"gameBadge\" style=\"display:none\"></span></span></div>",
+"<div class=\"card\" id=\"ppCloseTip\" style=\"display:none;border-color:var(--accent)\"><div style=\"font-weight:600;color:var(--accent)\">ProxyPin 使用顺序</div><div style=\"margin-top:4px\">开抓包 → 打开游戏登录 → <b>成功进入游戏主页面后，手动关闭 ProxyPin 抓包开关</b>，其他应用即可恢复正常网络。关抓包不删脚本/证书/已存账号；下次重登、切号或断线重连时再开启抓包后重新登录。</div></div>",
 "<div class=\"card\"><div class=\"officialgrid\">",
 "<button class=\"offcell\" id=\"offIos\" data-official=\"ios\"><span>官服 iOS</span><span class=\"sw\">切换</span></button>",
 "<button class=\"offcell\" id=\"offAndroid\" data-official=\"official\"><span>官服安卓</span><span class=\"sw\">切换</span></button></div>",
@@ -7196,12 +7106,7 @@ function handlePanelApi(req, urlInfo, apiPath) {
   const params = method === "GET" ? parseQuery(urlInfo.query)
     : (safeJson(req.body || "{}", {}) || {});
 
-  if (apiPath === "/api/status") {
-    maybeWarmup(state, "panel_status", function () {
-      jsonResponse(200, statusPayload(state));
-    });
-    return;
-  }
+  if (apiPath === "/api/status") { jsonResponse(200, statusPayload(state)); return; }
 
   if (apiPath === "/api/mode") {
     const mode = String(params.mode || "");
@@ -7214,9 +7119,7 @@ function handlePanelApi(req, urlInfo, apiPath) {
     }
     saveState(state);
     // 切模式不发系统通知，只保留登录成功通知
-    maybeWarmup(state, "panel_mode", function () {
-      jsonResponse(200, statusPayload(state));
-    });
+    jsonResponse(200, statusPayload(state));
     return;
   }
 
@@ -7257,11 +7160,9 @@ function handlePanelApi(req, urlInfo, apiPath) {
         saveState(state);
         notify("Sky Multi-Channel Login",
           "已保存" + adapter.name + "账号" + (saved.nick ? "：" + saved.nick : ""));
-        maybeWarmup(state, "panel_login_done", function () {
-          jsonResponse(200, { ok: true, status: "done",
-            account: { uid: saved.uid, nick: saved.nick },
-            payload: statusPayload(state) });
-        });
+        jsonResponse(200, { ok: true, status: "done",
+          account: { uid: saved.uid, nick: saved.nick },
+          payload: statusPayload(state) });
         return;
       }
       jsonResponse(200, { ok: true, kind: result.kind || adapter.loginKind,
@@ -7342,9 +7243,7 @@ function handlePanelApi(req, urlInfo, apiPath) {
       }
     }
     saveState(state);
-    maybeWarmup(state, "panel_select", function () {
-      jsonResponse(200, statusPayload(state));
-    });
+    jsonResponse(200, statusPayload(state));
     return;
   }
 
@@ -7377,10 +7276,8 @@ function handlePanelApi(req, urlInfo, apiPath) {
           recordDiag(state, channelId, true, "subselect", "小号已切换");
           saveState(state);
           try { $persistentStore.write("", PREPARED_KEY); } catch (e) {}
-          maybeWarmup(state, "panel_subselect", function () {
-            jsonResponse(200, { ok: true, message: "小号已切换",
-              payload: statusPayload(state) });
-          });
+          jsonResponse(200, { ok: true, message: "小号已切换",
+            payload: statusPayload(state) });
         });
     } catch (e) {
       jsonResponse(200, { ok: false, error: String(e && e.message || e) });
@@ -7549,10 +7446,9 @@ function handleChannelCallback(channelId, req, resp) {
    - 本地应答（面板/API/users）：请求阶段暂存结果并把请求体中和为 {}，
      放行到真实上游（面板入口为 github.io，有真实上游），
      响应阶段再整体替换为暂存的本地响应；
-   - 核心调用串行排队，避免并发请求共用 $request/$done 全局互相串扰。 */
+   - 入口对齐原版：session-first 加载、await 核心、finally 落盘。 */
 var PP_CACHE = null;
 var PP_DIRTY = false;
-var PP_QUEUE = Promise.resolve();
 var PP_STORE_FILE = "sky_multi_channel_login_store.json";
 
 /* 适配层诊断出口：异常/存储结果写入与面板共用的诊断槽（DIAG_KEY），
@@ -7661,39 +7557,29 @@ function ppFetchHeaders(hdrObj) {
 }
 
 function ppHttp(method) {
+  // 对齐原版 fetchDirect 形态：ProxyPin fetch 是 XHR polyfill，
+  // 只认 method/headers/body；删 hop-by-hop 头，body 强制字符串，
+  // 不传 redirect/signal 等浏览器选项，不设 setTimeout 竞速
+  // （引擎 timer/clearTimeout 不可靠），响应先 text() 后退 body 字节。
   return function (req, cb) {
     const headers = {};
     const src = (req && req.headers) || {};
     for (const k in src) {
+      if (/^(content-length|content-encoding|transfer-encoding|connection|host|x-requested-with)$/i.test(k)) continue;
       headers[k] = src[k];
     }
     const opts = { method: method, headers: headers };
-    if (method !== "GET" && method !== "HEAD" &&
-        req && typeof req.body === "string") {
-      opts.body = req.body;
+    if ((method === "POST" || method === "PUT" || method === "PATCH") &&
+        req && req.body !== undefined && req.body !== null) {
+      opts.body = typeof req.body === "string" ? req.body : String(req.body);
     }
-    if (req && req["auto-redirect"] === false) opts.redirect = "manual";
-    // r5：单次 fetch 上限 12 秒（原默认 15、个别长轮询 30），且响应体
-    // 读取也纳入同一超时竞速——此前 resp.text() 在竞速外 await，
-    // fetch 已返回但 body 不 resolve 时同样能挂满 ProxyPin 30 秒。
-    const timeoutMs = Math.min(12000,
-      Math.max(1, Number(req && req.timeout) || 15) * 1000);
-    let timer = null;
     let cbDone = false;
     const doneOnce = function (err, resp, text) {
       if (cbDone) return;
       cbDone = true;
-      if (timer && typeof clearTimeout === "function") clearTimeout(timer);
       cb(err, resp, text);
     };
-    const timeout = new Promise(function (_, reject) {
-      if (typeof setTimeout === "function") {
-        timer = setTimeout(function () {
-          reject(new Error("fetch timeout"));
-        }, timeoutMs);
-      }
-    });
-    const fetchAll = (async function () {
+    (async function () {
       const resp = await fetch(String(req.url), opts);
       let text = "";
       try {
@@ -7701,21 +7587,21 @@ function ppHttp(method) {
           const t = await resp.text();
           if (typeof t === "string") text = t;
         }
-      } catch (e) { /* ignore */ }
+      } catch (e) { /* 退到 body 字节 */ }
+      if (!text && resp && Array.isArray(resp.body) && resp.body.length) {
+        try { text = utf8Decode(resp.body); } catch (e) { /* ignore */ }
+      }
       return { resp: resp, text: text };
-    })();
-    Promise.race([fetchAll, timeout])
-      .then(function (out) {
-        doneOnce(null, {
-          status: out.resp && out.resp.status !== undefined
-            ? Number(out.resp.status) : 200,
-          headers: ppFetchHeaders(out.resp && out.resp.headers),
-          body: out.text
-        }, out.text);
-      })
-      .catch(function (err) {
-        doneOnce(String((err && err.message) || err), null, null);
-      });
+    })().then(function (out) {
+      doneOnce(null, {
+        status: out.resp && out.resp.status !== undefined
+          ? Number(out.resp.status) : 200,
+        headers: ppFetchHeaders(out.resp && out.resp.headers),
+        body: out.text
+      }, out.text);
+    }).catch(function (err) {
+      doneOnce(String((err && err.message) || err), null, null);
+    });
   };
 }
 
@@ -7738,78 +7624,28 @@ if (PLATFORM_ID === "proxypin") {
   };
 }
 
-/* r5：给存储读写等适配层异步操作加超时竞速，File API 偶发不 resolve
-   时不拖住整条请求；超时后按无存储/未落盘继续，诊断留痕。 */
-function ppWithTimeout(promise, ms, label) {
-  if (typeof setTimeout !== "function") return promise;
-  let timer = null;
-  const timeout = new Promise(function (resolve) {
-    timer = setTimeout(function () {
-      ppDiag({ ppAdapterTimeout: label });
-      resolve(undefined);
-    }, ms);
+/* 对齐原版：不设串行队列与定时器预算，onRequest/onResponse 直接
+   await 核心完成（uni_sauth 内 await prepare 与原版一致），
+   finally 落盘。runtime 池锁由 ProxyPin 宿主管理。 */
+function ppRunCore(phase, reqObj, respObj) {
+  return new Promise(function (resolve) {
+    let settled = false;
+    const finish = function (result) {
+      if (!settled) { settled = true; resolve(result || {}); }
+    };
+    globalThis.$request = reqObj;
+    if (respObj) globalThis.$response = respObj;
+    else delete globalThis.$response;
+    globalThis.$script = { type: phase };
+    const doneFn = function (result) {
+      if (globalThis.$done === doneFn) finish(result);
+    };
+    globalThis.$done = doneFn;
+    try { main(); } catch (e) {
+      ppDiag({ ppCoreError: phase + ": " + ppErrText(e) });
+      finish({});
+    }
   });
-  return Promise.race([promise, timeout]).then(function (v) {
-    if (timer && typeof clearTimeout === "function") clearTimeout(timer);
-    return v;
-  }, function (e) {
-    if (timer && typeof clearTimeout === "function") clearTimeout(timer);
-    throw e;
-  });
-}
-
-function ppRunCore(phase, reqObj, respObj, budgetMs) {
-  // r5：预算从入队起算（含排队等待）。此前核心超时 30 秒与 ProxyPin
-  // 硬上限同值竞速、且排队时间不计入，连发 uni_sauth 全部挂满
-  // 30 秒被杀（实测 4 条 status=-1/约 30025ms）。现在单项到点即
-  // 放行原请求并释放队列，后续请求不被前序堵住。
-  const budget = Math.max(500, Number(budgetMs) || 10000);
-  const deadline = nowMs() + budget;
-  const run = function () {
-    return new Promise(function (resolve) {
-      let settled = false;
-      const finish = function (result) {
-        if (!settled) { settled = true; resolve(result || {}); }
-      };
-      const remaining = deadline - nowMs();
-      if (remaining <= 0) {
-        ppDiag({ ppQueueTimeout: phase, ppQueueWaitMs: budget });
-        finish({});
-        return;
-      }
-      globalThis.$request = reqObj;
-      if (respObj) globalThis.$response = respObj;
-      else delete globalThis.$response;
-      globalThis.$script = { type: phase };
-      // 超时释放队列后，旧核心的异步链可能迟到调用 $done；只认当前
-      // 这一代的 $done，防串扰下一条请求的结果。
-      const doneFn = function (result) {
-        if (globalThis.$done === doneFn) finish(result);
-      };
-      globalThis.$done = doneFn;
-      if (typeof setTimeout === "function") {
-        setTimeout(function () {
-          if (!settled) ppDiag({ ppCoreTimeout: phase, ppCoreBudgetMs: budget });
-          finish({});
-        }, remaining);
-      }
-      try { main(); } catch (e) {
-        ppDiag({ ppCoreError: phase + ": " + ppErrText(e) });
-        finish({});
-      }
-    });
-  };
-  const result = PP_QUEUE.then(run, run);
-  PP_QUEUE = result.then(function () {}, function () {});
-  return result;
-}
-
-function ppBudgetFor(request, phase) {
-  const path = String((request && request.path) || "");
-  if (/\/sdk\/uni_sauth$/.test(path)) return 10000;
-  if (phase === "response") return 15000;
-  if (path.indexOf("/sky-multi-channel-login") === 0) return 25000;
-  return 15000;
 }
 
 function ppRequestUrl(request) {
@@ -7977,165 +7813,56 @@ function ppLocalKey(request) {
 }
 
 
-/* r6 同步直通：uni_sauth 不进串行队列、不 await
-   存储加载与落盘。r5 实测 ProxyPin 环境定时器竞速未生效，任何 await
-   （队列前序、File 读写、prepare 网络）都可能把请求挂满 30 秒。
-   同步核心直接跑 main() 并捕获 $done；未同步完成的按透传处理，
-   迟到 $done 按代际隔离。落盘改为后台 fire-and-forget。 */
-function ppEnsureCacheSync(context) {
-  try {
-    const session = ppSession(context);
-    if (session.__skyStore && typeof session.__skyStore === "object") {
-      PP_CACHE = session.__skyStore;
-      if (!session.__skyStoreLoaded) {
-        // 后台加载文件合并进 session 缓存，不阻塞当前请求；
-        // __skyStoreLoaded 由 ppLoad 自己置位，防重复加载
-        ppLoad(context).catch(function () {});
-      }
-      return;
-    }
-    session.__skyStore = {};
-    PP_CACHE = session.__skyStore;
-    ppLoad(context).catch(function () {});
-  } catch (e) { if (!PP_CACHE) PP_CACHE = {}; }
-}
-function ppFlushBackground() {
-  try {
-    const r = ppFlush();
-    if (r && typeof r.catch === "function") r.catch(function () {});
-  } catch (e) { /* ignore */ }
-}
-function ppRunCoreSync(phase, reqObj, respObj) {
-  const prevReq = globalThis.$request;
-  const prevResp = globalThis.$response;
-  const prevScript = globalThis.$script;
-  const prevDone = globalThis.$done;
-  let result = null;
-  let doneCalled = false;
-  const doneFn = function (r) {
-    if (globalThis.$done !== doneFn) return;
-    if (!doneCalled) { doneCalled = true; result = r || {}; }
-  };
-  globalThis.$request = reqObj;
-  if (respObj) globalThis.$response = respObj;
-  else delete globalThis.$response;
-  globalThis.$script = { type: phase };
-  globalThis.$done = doneFn;
-  try { main(); } catch (e) {
-    ppDiag({ ppCoreError: phase + ": " + ppErrText(e) });
-  } finally {
-    // 恢复全局，避免串扰仍在异步等待的队列核心（登录/检测）
-    if (prevReq === undefined) delete globalThis.$request;
-    else globalThis.$request = prevReq;
-    if (prevResp === undefined) delete globalThis.$response;
-    else globalThis.$response = prevResp;
-    if (prevScript === undefined) delete globalThis.$script;
-    else globalThis.$script = prevScript;
-    if (prevDone === undefined) delete globalThis.$done;
-    else globalThis.$done = prevDone;
-  }
-  if (!doneCalled) {
-    ppDiag({ ppSyncNotDone: phase });
-    return {};
-  }
-  return result || {};
-}
-function ppIsSyncTarget(request, phase) {
-  // 只有 uni_sauth 同步直通；面板/MPay 需在请求内完成预热 prepare
-  // 后再返回（session 写回才包含预热缓存），走串行队列异步路径。
-  try {
-    return /\/sdk\/uni_sauth$/.test(String((request && request.path) || ""));
-  } catch (e) { return false; }
-}
-
+/* 对齐原版入口：session-first 加载状态，await 核心完成，
+   finally 落盘，原地修改并返回宿主传入的 request/response 对象
+   （保留 scriptContext，session 才能整表写回）。 */
 async function ppOnRequest(context, request) {
   if (!ppIsTargetRequest(request)) return request;
-  if (ppIsSyncTarget(request, "request")) {
-    ppEnsureCacheSync(context);
-    const syncReq = {
+  try {
+    await ppLoad(context);
+    const reqObj = {
       url: ppRequestUrl(request),
       method: String(request.method || "GET"),
       headers: request.headers || {},
       body: typeof request.body === "string" ? request.body : ""
     };
-    const syncResult = ppRunCoreSync("request", syncReq, null);
-    ppApplyRequestResult(context, request, syncResult);
-    ppFlushBackground();
+    const result = await ppRunCore("request", reqObj, null);
+    ppApplyRequestResult(context, request, result);
     return request;
+  } finally {
+    await ppFlush();
   }
-  const startedAt = nowMs();
-  const budget = ppBudgetFor(request, "request");
-  await ppWithTimeout(ppLoad(context), 2000, "load");
-  const reqObj = {
-    url: ppRequestUrl(request),
-    method: String(request.method || "GET"),
-    headers: request.headers || {},
-    body: typeof request.body === "string" ? request.body : ""
-  };
-  const result = await ppRunCore("request", reqObj, null,
-    Math.max(500, budget - (nowMs() - startedAt) - 1000));
-  ppApplyRequestResult(context, request, result);
-  await ppWithTimeout(ppFlush(), 1000, "flush");
-  return request;
 }
 
 async function ppOnResponse(context, request, response) {
   if (!ppIsTargetRequest(request)) return response;
-  if (ppIsSyncTarget(request, "response")) {
-    ppEnsureCacheSync(context);
-    const sess = ppSession(context);
-    const lkey = (context && context.__skyLocalKey) || ppLocalKey(request);
-    const lqueue = sess.__skyLocalMap && sess.__skyLocalMap[lkey];
-    const local = lqueue && lqueue.length ? lqueue.shift() : null;
+  try {
+    await ppLoad(context);
+    const session = ppSession(context);
+    const key = (context && context.__skyLocalKey) || ppLocalKey(request);
+    const queue = session.__skyLocalMap && session.__skyLocalMap[key];
+    const local = queue && queue.length ? queue.shift() : null;
     if (local) {
       ppApplyResponseResult(response, local);
-      ppFlushBackground();
       return response;
     }
-    const syncReq = {
+    const reqObj = {
       url: ppRequestUrl(request),
       method: String(request.method || "GET"),
       headers: request.headers || {},
       body: typeof request.body === "string" ? request.body : ""
     };
-    const syncResp = {
+    const respObj = {
       status: Number(response.statusCode) || 0,
       headers: response.headers || {},
       body: typeof response.body === "string" ? response.body : ""
     };
-    const syncResult = ppRunCoreSync("response", syncReq, syncResp);
-    ppApplyResponseResult(response, syncResult);
-    ppFlushBackground();
+    const result = await ppRunCore("response", reqObj, respObj);
+    ppApplyResponseResult(response, result);
     return response;
+  } finally {
+    await ppFlush();
   }
-  const startedAt = nowMs();
-  const budget = ppBudgetFor(request, "response");
-  await ppWithTimeout(ppLoad(context), 2000, "load");
-  const session = ppSession(context);
-  const key = (context && context.__skyLocalKey) || ppLocalKey(request);
-  const queue = session.__skyLocalMap && session.__skyLocalMap[key];
-  const local = queue && queue.length ? queue.shift() : null;
-  if (local) {
-    ppApplyResponseResult(response, local);
-    await ppWithTimeout(ppFlush(), 1000, "flush");
-    return response;
-  }
-  const reqObj = {
-    url: ppRequestUrl(request),
-    method: String(request.method || "GET"),
-    headers: request.headers || {},
-    body: typeof request.body === "string" ? request.body : ""
-  };
-  const respObj = {
-    status: Number(response.statusCode) || 0,
-    headers: response.headers || {},
-    body: typeof response.body === "string" ? response.body : ""
-  };
-  const result = await ppRunCore("response", reqObj, respObj,
-    Math.max(500, budget - (nowMs() - startedAt) - 1000));
-  ppApplyResponseResult(response, result);
-  await ppWithTimeout(ppFlush(), 1000, "flush");
-  return response;
 }
 
 /* 异常一律放行原请求/响应，绝不因脚本错误中断流量
@@ -8146,7 +7873,6 @@ async function onRequest(context, request) {
     // 放行原请求保网络，但异常必须留痕：未改写的 uni_sauth 原样
     // 放行会被服务端校验拒绝，面板 diag 要能看到原因
     ppDiag({ ppAdapterError: "request: " + ppErrText(e) });
-    ppFlushBackground();
     return request;
   }
 }
@@ -8155,7 +7881,6 @@ async function onResponse(context, request, response) {
   try { return await ppOnResponse(context, request, response); }
   catch (e) {
     ppDiag({ ppAdapterError: "response: " + ppErrText(e) });
-    ppFlushBackground();
     return response;
   }
 }

@@ -632,7 +632,7 @@ create_login 武装 → query 伪造确认、timeout 单位、旁路放行、规
 
 ## 19. ProxyPin 端（1.8.0 恢复正式支持）
 
-> ProxyPin 曾在 1.5.0–1.5.2 作为实验端、1.5.3 移除；1.8.0 起按塑的决定恢复正式支持，四平台口径。分发文件 `sky-multi-channel-login.proxypin.json`：JSON 数组单条脚本对象 `{enabled, name, url, remoteUrl, script}`，`url` 为窄匹配列表（面板、uni_sauth、MPay、4399/vivo 回调，与三平台 11 条规则/6 个 MITM 域名等价），`remoteUrl` 指向同域脚本 `?v=1.8.0-r6`（小修防缓存后缀，版本号仍 1.8.0；r6 起 ProxyPin uni_sauth 走同步路径：prepare 在面板/MPay 阶段后台预热缓存 180 秒，uni_sauth 只读缓存同步改写不 await 网络，缺失快速透传并后台预热，适配层同步接口不进串行队列不 await 落盘，绝不挂满 ProxyPin 30 秒硬上限；r5 定时器竞速实测未生效已弃用为主要兜底），`script` 内嵌同版完整脚本作兜底。导入方式：ProxyPin 脚本管理页导入该文件 URL 并启用，只启用一个平台。
+> ProxyPin 曾在 1.5.0–1.5.2 作为实验端、1.5.3 移除；1.8.0 起按塑的决定恢复正式支持，四平台口径。分发文件 `sky-multi-channel-login.proxypin.json`：JSON 数组单条脚本对象 `{enabled, name, url, remoteUrl, script}`，`url` 为窄匹配列表（面板、uni_sauth、MPay、4399/vivo 回调，与三平台 11 条规则/6 个 MITM 域名等价），`remoteUrl` 指向同域脚本 `?v=1.8.0-r7`（小修防缓存后缀，版本号仍 1.8.0；r7 起对齐原版 v2.1.5 ProxyPin 机制：uni_sauth 请求阶段 await prepare、fetchDirect 形态网络层、无串行队列与 timer 竞速、session-first 加载 finally 落盘；进主页面手动关抓包，白名单可选），`script` 内嵌同版完整脚本作兜底。导入方式：ProxyPin 脚本管理页导入该文件 URL 并启用，只启用一个平台。
 
 ### 19.1 断网问题与直通原则（1.8.0）
 
@@ -754,3 +754,28 @@ vivo 扫码全链（生成/扫码/确认/union/秒登）、九游 214 自动选�
 ## 21. ProxyPin 恢复支持（1.8.0）
 
 见第 19 节。四平台口径统一，版本号升 1.8.0（新增平台属大改动）：脚本 VERSION、version.json、四平台规则版本与脚本 URL 查询串 `?v=1.8.0`、README 与本文件文首同值。测试新增 ProxyPin 配置窄匹配、非目标流量直通、异常放行用例；华为已通路径回归保护。
+
+## 22. 同步原版 v2.1.5 与 ProxyPin 机制对齐（1.8.0-r7）
+
+上游监控水位：Naptila/netease-android v2.1.5，HEAD
+`febb9ab1a1de5eb40a57e14f35ae35b1e76f7afb`（无 Release/Tag，
+以 CHANGELOG/version.json/commits 为准）。v2.1.3→v2.1.5 共
+5 个提交，无渠道逻辑变化：
+
+- v2.1.4 更新日志缓存失效、v2.1.5 面板并发修复：针对原版后端
+  检查更新的 6 小时缓存与状态覆盖；自研检查更新为面板前端直拉
+  同域 version.json（no-store、无缓存、无状态写入），不适用。
+- tests 目录增删、发布元数据：运行时不适用；自研保留自己的测试，
+  版本号用自研体系（仍 1.8.0，查询串 r7 防远程缓存）。
+- 发布后文档：ProxyPin 进游戏手动关抓包、关 SOCKS5/改端口、
+  独立 CA 保留信任——已同步到 README 与面板提示。
+- 多游戏/OPPO/快手：不适用，不引入。
+
+ProxyPin 机制对齐原版：uni_sauth 请求阶段 await 渠道 prepare
+现场换短效 session；网络层 fetchDirect 形态（删 hop-by-hop 头、
+字符串 body、不带浏览器选项、text 退 body 字节）；无串行队列、
+无 setTimeout/clearTimeout 竞速；入口 session-first 加载、
+finally 落盘、原地返回宿主对象保留 scriptContext。面板检测
+预热缓存保留作 prepare 失败退回。域名过滤白名单可选（原版
+不要求，靠脚本 URL 窄正则收窄）。登录成功进主页面后手动
+关闭抓包，脚本 API 无法自动关；重登/切号/断线重连再开启。

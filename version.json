@@ -1,12 +1,15 @@
 {
   "version": "1.8.0",
-  "summary": "1.8.0-r6 小修：ProxyPin uni_sauth 改同步路径（预热缓存改写，缺失快速透传）",
+  "summary": "1.8.0-r7 小修：对齐原版 v2.1.5 ProxyPin 机制 + 进主页面手动关抓包",
   "changelog": [
-    "r5 真机仍失败：内部 setTimeout 竞速在 ProxyPin JS 环境未生效，uni_sauth 仍挂满 30 秒被杀、未改写",
-    "渠道 prepare 提前在面板（打开/选模式/选账号/登录完成/检测）与 MPay（login_methods/config/create_login/query/exchange）阶段后台预热，缓存 180 秒",
-    "uni_sauth 只读预热缓存同步改写并同步 rawBody，绝不在该请求 await 网络续期；缓存缺失/过期快速透传并触发后台预热",
-    "适配层 uni_sauth/MPay/面板同步接口不进串行队列、不 await 存储加载与落盘（落盘后台进行）",
-    "脚本查询串改 ?v=1.8.0-r6 防远程缓存；ProxyPin 需删旧规则重新导入、先开面板选账号预热再进游戏，并开启域名过滤白名单 6 项",
-    "版本号仍 1.8.0；华为已通路径回归保护，三平台行为不回退；真机待验证，不声称已修复"
+    "原版同样在 uni_sauth 请求阶段 await prepare；r3-r5 挂满 30 秒差异在 fetch 形态、串行队列与 timer/clearTimeout 竞速（引擎 timer 不可靠）",
+    "网络层改原版 fetchDirect 形态：删 hop-by-hop 头、字符串 body、不带 redirect/signal 等浏览器选项、text() 退 body 字节",
+    "去掉适配层串行队列、预算与 setTimeout 竞速；入口 session-first 加载、await 核心、finally 落盘、原地返回宿主对象保留 scriptContext",
+    "面板检测预热缓存保留：60 秒内命中省网络，prepare 失败退回 180 秒内缓存",
+    "同步原版 v2.1.4/v2.1.5：更新缓存失效/面板并发修复针对原版后端检查更新，自研前端直拉 version.json 不适用；文档同步手动关抓包",
+    "登录成功进主页面后手动关闭 ProxyPin 抓包（脚本无法自动关，原版亦然）；面板与 README 写明步骤，关后重登/切号/重连再开启",
+    "域名过滤白名单降为可选推荐（原版不要求，靠脚本 URL 窄正则收窄）",
+    "脚本查询串改 ?v=1.8.0-r7；ProxyPin 删旧规则重新导入，确认构建标识 1.8.0-r7",
+    "版本号仍 1.8.0（同步为机制对齐与文档，无新渠道/功能大改）；真机待验证，不声称已修复"
   ]
 }
