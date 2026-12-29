@@ -1,15 +1,13 @@
 {
   "version": "1.8.0",
-  "summary": "1.8.0-r7 小修：对齐原版 v2.1.5 ProxyPin 机制 + 进主页面手动关抓包",
+  "summary": "1.8.0-r8 小修：ProxyPin 逐行对照原版对齐存储/配置/fetch/签名",
   "changelog": [
-    "原版同样在 uni_sauth 请求阶段 await prepare；r3-r5 挂满 30 秒差异在 fetch 形态、串行队列与 timer/clearTimeout 竞速（引擎 timer 不可靠）",
-    "网络层改原版 fetchDirect 形态：删 hop-by-hop 头、字符串 body、不带 redirect/signal 等浏览器选项、text() 退 body 字节",
-    "去掉适配层串行队列、预算与 setTimeout 竞速；入口 session-first 加载、await 核心、finally 落盘、原地返回宿主对象保留 scriptContext",
-    "面板检测预热缓存保留：60 秒内命中省网络，prepare 失败退回 180 秒内缓存",
-    "同步原版 v2.1.4/v2.1.5：更新缓存失效/面板并发修复针对原版后端检查更新，自研前端直拉 version.json 不适用；文档同步手动关抓包",
-    "登录成功进主页面后手动关闭 ProxyPin 抓包（脚本无法自动关，原版亦然）；面板与 README 写明步骤，关后重登/切号/重连再开启",
-    "域名过滤白名单降为可选推荐（原版不要求，靠脚本 URL 窄正则收窄）",
-    "脚本查询串改 ?v=1.8.0-r7；ProxyPin 删旧规则重新导入，确认构建标识 1.8.0-r7",
-    "版本号仍 1.8.0（同步为机制对齐与文档，无新渠道/功能大改）；真机待验证，不声称已修复"
+    "配置 URL 改原版式单条正则（原 19 条通配数组；宿主任意命中只跑一次，不重复触发）",
+    "存储对齐原版：session 单键整包 JSON 字符串 session-first、同步文件变体冷启动、pending 落盘链、finally 只 await pending（原每请求异步读/写文件）",
+    "fetchDirect 头形态与原版一致（不删 host、headers 非空才传、POST body 缺省空串），头值强制字符串防宿主 XHR 桥抛错后回调永不触发",
+    "不改 rawBody（宿主只读 body 重建）；保留原始 X-Gas-Timestamp 重签（取消 r2 刷新）；prepare 不整轮重试，华为仅 rtnCode=2 刷新重试",
+    "每步 console 诊断标记 [sky-login-step]，挂起时看最后一步定位",
+    "脚本查询串改 ?v=1.8.0-r8；ProxyPin 删旧规则重新导入，确认构建标识 1.8.0-r8",
+    "版本号仍 1.8.0（机制对齐小修）；真机待验证，不声称已修复"
   ]
 }

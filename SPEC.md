@@ -779,3 +779,32 @@ finally 落盘、原地返回宿主对象保留 scriptContext。面板检测
 预热缓存保留作 prepare 失败退回。域名过滤白名单可选（原版
 不要求，靠脚本 URL 窄正则收窄）。登录成功进主页面后手动
 关闭抓包，脚本 API 无法自动关；重登/切号/断线重连再开启。
+
+## 23. ProxyPin 逐行对照原版（1.8.0-r8）
+
+r7 真机 uni_sauth 仍挂满 30 秒（MCP 实测 durationMs 约 30024、
+status=-1、未改写）。逐行对照原版 v2.1.5 ProxyPin 脚本与
+ProxyPin 宿主源码后对齐：
+
+- 配置 URL：原版单条正则字符串；自研原 19 条通配数组。宿主
+  ScriptItem.match 对每条 pattern 做 `*`→`.*` 后匹配
+  domainPath（scheme://host+path，无 query），任意一条命中只跑
+  一次，不重复触发。r8 改单条正则（无逗号，防宿主按逗号拆分）。
+- 存储：原版 session 单键整包 JSON 字符串、session-first 命中
+  不读文件、冷启动 existsSync/readAsStringSync、保存写 session
+  + pending 链 writeAsStringSync、finally 只 await pending。
+  自研 r7 每请求 await 异步 exists/read/write + 取目录。r8 对齐。
+- fetch：原版 fetchDirect 删 content-length/content-encoding/
+  transfer-encoding/connection/x-requested-with（不删 host），
+  headers 非空才传，POST body 缺省 ""。宿主 XHR 桥按 String 收
+  头值、Dart 侧 http 抛错时回调永不触发、fetch 永不 settle；
+  r8 头值强制字符串。脚本 fetch 直连不经代理，抓包缓冲看不到
+  华为续期流量属正常，不能据此判断 prepare 未发出。
+- 返回形态：原版只改 request.body/headers 原地返回，不动
+  rawBody；宿主 convertHttpRequest 只读 body 重建。r8 不改 rawBody。
+- 签名：原版保留原始 X-Gas-Timestamp/Nonce 重签；r8 取消 r2
+  的时间戳刷新。prepare 只跑一次，华为仅 rtnCode=2 刷新重试。
+- 诊断：每步 console.log `[sky-login-step]` 标记（入口/加载/
+  fetch 开始与响应/核心完成/落盘），挂起时以最后一步定位。
+- 保留差异：面板在 github.io（原版 mgbsdk 面板）、本地应答
+  暂存替换、目标判定第二道防线、预热缓存退回、plan FIFO。
