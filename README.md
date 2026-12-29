@@ -65,7 +65,7 @@ Loon 插件、小火箭模块与 Stash 覆写规则一一对应（11 条），MI
    ```text
    https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.proxypin.json
    ```
-3. **域名过滤白名单（可选推荐，原版不要求）**：原版靠脚本 URL 窄正则收窄拦截范围、不要求另配白名单，我们的脚本规则同样窄匹配。若开启抓包期间其他软件断网，可再开启域名过滤白名单减轻 MITM 面：脚本 URL 窄匹配只决定脚本是否执行，ProxyPin 的 HTTPS 抓包默认仍会对全部域名做 MITM 解密，证书锁定类 App 会因此断网。在 ProxyPin 设置里打开「域名过滤 → 代理域名白名单」并启用，只添加下面 6 个必需域名（白名单开启后只有名单内域名被代理，其余流量直通不解密）：
+3. **域名过滤白名单（可选推荐，原版不要求）**：原版靠脚本 URL 单条宽正则收窄拦截范围、不要求另配白名单，我们的脚本规则同样窄匹配。若开启抓包期间其他软件断网，可再开启域名过滤白名单减轻 MITM 面：脚本 URL 窄匹配只决定脚本是否执行，ProxyPin 的 HTTPS 抓包默认仍会对全部域名做 MITM 解密，证书锁定类 App 会因此断网。在 ProxyPin 设置里打开「域名过滤 → 代理域名白名单」并启用，只添加下面 6 个必需域名（白名单开启后只有名单内域名被代理，其余流量直通不解密）：
    ```text
    beisuye.github.io
    mgbsdk.matrix.netease.com

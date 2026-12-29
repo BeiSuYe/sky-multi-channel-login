@@ -2015,11 +2015,11 @@ function m233SeedStore(extra) {
     const ppQuery = JSON.parse(queryResp.body);
     check("ProxyPin 华为 query 伪造确认",
       ppQuery.qrcode && ppQuery.qrcode.status === 2);
-    // 1.8.0：ProxyPin 配置窄匹配 + 非目标直通 + 异常放行
+    // ProxyPin 配置单条宽正则（原版形态）+ 非目标直通 + 异常放行
     const ppCfg = JSON.parse(fs.readFileSync(path.join(__dirname, "..",
       "sky-multi-channel-login.proxypin.json"), "utf8"));
     const ppRule = Array.isArray(ppCfg) ? ppCfg[0] : ppCfg;
-    check("ProxyPin 配置存在、窄匹配无全匹配、内嵌脚本与远程地址同版",
+    check("ProxyPin 配置单条宽正则无全匹配、内嵌脚本与远程地址同版",
       ppRule && ppRule.enabled === true &&
       typeof ppRule.url === "string" && !ppRule.url.includes(",") &&
       ppRule.url.startsWith("^https://") &&
@@ -2032,6 +2032,25 @@ function m233SeedStore(extra) {
       ppRule.remoteUrl ===
         "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r8" &&
       ppRule.script === SCRIPT);
+    const ppRe = new RegExp(ppRule.url.replace(/\*/g, ".*"));
+    check("ProxyPin 单条宽正则目标覆盖全且非目标不匹配",
+      ["https://beisuye.github.io/sky-multi-channel-login",
+       "https://beisuye.github.io/sky-multi-channel-login/",
+       "https://beisuye.github.io/sky-multi-channel-login/api/status",
+       "https://mgbsdk.matrix.netease.com/ma75/sdk/uni_sauth",
+       "https://mgb-g37.unisdk.netease.com/ma75/sdk/uni_sauth",
+       "https://service.mkey.163.com/mpay/games/ma75/login_methods",
+       "https://service.mkey.163.com/mpay/games/ma75/config",
+       "https://service.mkey.163.com/mpay/api/qrcode/create_login",
+       "https://service.mkey.163.com/mpay/api/qrcode/query",
+       "https://service.mkey.163.com/mpay/api/users/login/qrcode/exchange_token",
+       "https://m.4399api.com/openapi/oauth-callback.html",
+       "https://joint.vivo.com.cn/game-subaccount-login"]
+        .every(u => ppRe.test(u)) &&
+      ["https://example.com/api/data",
+       "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js",
+       "https://mgbsdk.matrix.netease.com/netease-panel"]
+        .every(u => !ppRe.test(u)));
     const ppFilesBefore = ppFiles.size;
     const otherReq = { method: "POST", host: "example.com",
       path: "/api/data", queries: { a: "1" },

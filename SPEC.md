@@ -777,7 +777,7 @@ ProxyPin 机制对齐原版：uni_sauth 请求阶段 await 渠道 prepare
 无 setTimeout/clearTimeout 竞速；入口 session-first 加载、
 finally 落盘、原地返回宿主对象保留 scriptContext。面板检测
 预热缓存保留作 prepare 失败退回。域名过滤白名单可选（原版
-不要求，靠脚本 URL 窄正则收窄）。登录成功进主页面后手动
+不要求，靠脚本 URL 单条宽正则收窄）。登录成功进主页面后手动
 关闭抓包，脚本 API 无法自动关；重登/切号/断线重连再开启。
 
 ## 23. ProxyPin 逐行对照原版（1.8.0-r8）
