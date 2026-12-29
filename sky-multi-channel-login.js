@@ -805,6 +805,16 @@ function verifySign(method, path, query, body, headers) {
     String(sign).toLowerCase();
 }
 function resign(method, path, query, body, headers) {
+  // 改写发生在渠道 prepare 等异步等待之后（ProxyPin 串行队列更慢），
+  // 游戏原始 X-Gas-Timestamp 到达服务器时可能已过期，服务端按时间
+  // 偏差拒绝并弹「请检查本地时间设置或网络环境」。重签前把时间戳
+  // 刷新为当前时间（保持原秒/毫秒格式），签名算法不变。
+  const oldTs = headerGet(headers, "X-Gas-Timestamp");
+  if (oldTs !== undefined && /^\d+$/.test(String(oldTs))) {
+    const now = nowMs();
+    headerSet(headers, "X-Gas-Timestamp",
+      String(String(oldTs).length >= 12 ? now : Math.floor(now / 1000)));
+  }
   headerSet(headers, "X-Client-Sign",
     hmacSha256Hex(SIGN_KEY, signMessage(method, path, query, body, headers)));
 }
@@ -827,6 +837,8 @@ function takePlan() {
 }
 
 function finishPassthrough(state, mode, reason) {
+  recordMpayDiag(state, { uniSauthResult: "passthrough",
+    uniSauthReason: String(reason || ""), uniSauthMode: mode });
   clearPlan();
   state.lastRewrite = { at: nowMs(), mode: mode, result: "passthrough", reason: reason };
   saveState(state);
@@ -914,8 +926,12 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
     finishPassthrough(state, mode, "原签名校验未通过");
     return;
   }
+  const gasTs = Number(headerGet(req.headers, "X-Gas-Timestamp") || 0);
   recordMpayDiag(state, { stage: "uni_sauth_request", gameId: GAME_ID,
-    uniSauthSign: "ok" });
+    uniSauthSign: "ok", uniSauthMode: mode, uniSauthResult: "hit",
+    uniSauthTsAgeSec: gasTs > 0
+      ? Math.round(nowMs() / 1000 - (gasTs >= 1e12 ? gasTs / 1000 : gasTs))
+      : null });
 
   const applyRewrite = function (mutate, planExtra) {
     mutate(body);
@@ -933,6 +949,8 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
     if (planExtra) for (const k in planExtra) plan[k] = planExtra[k];
     savePlan(plan);
     state.lastRewrite = { at: nowMs(), mode: mode, result: "rewritten", reason: "" };
+    recordMpayDiag(state, { uniSauthResult: "rewritten", uniSauthMode: mode,
+      uniSauthReason: "" });
     saveState(state);
     $done({ url: req.url, method: method, headers: headers, body: newBody });
   };
@@ -6638,7 +6656,9 @@ function renderPanelHtml() {
 '" · query 确认 "+yn(md.queryConfirmed));',
 'lines.push("exchange "+(md.exchangeVia||"-")+" · uni_sauth 签名 "+(md.uniSauthSign||"-")+',
 '(md.uniSauthBackfill?" · 回填 "+md.uniSauthBackfill:""));',
-'if(md.reason)lines.push("未确认原因："+md.reason)}',
+'if(md.reason)lines.push("未确认原因："+md.reason);',
+'if(md.uniSauthResult)lines.push("uni_sauth "+md.uniSauthResult+" · 模式 "+(md.uniSauthMode||"-")+(md.uniSauthReason?" · "+md.uniSauthReason:"")+(md.uniSauthTsAgeSec!=null?" · 时间戳年龄 "+md.uniSauthTsAgeSec+"s":""));',
+'if(md.ppStore||md.ppAdapterError||md.ppCoreError||md.ppCoreTimeout)lines.push("ProxyPin 存储 "+(md.ppStore||"-")+(md.ppStoreError?" ("+md.ppStoreError+")":"")+(md.ppStoreFlushError?" · 落盘失败 "+md.ppStoreFlushError:"")+(md.ppAdapterError?" · 适配层异常 "+md.ppAdapterError:"")+(md.ppCoreError?" · 核心异常 "+md.ppCoreError:"")+(md.ppCoreTimeout?" · 核心超时 "+md.ppCoreTimeout:""))}',
 '$("diag").textContent=lines.join("\\n");',
 'bind()}',
 'function setMode(mode){api("/api/mode",{mode:mode})',
@@ -7299,6 +7319,25 @@ var PP_DIRTY = false;
 var PP_QUEUE = Promise.resolve();
 var PP_STORE_FILE = "sky_multi_channel_login_store.json";
 
+/* 适配层诊断出口：异常/存储结果写入与面板共用的诊断槽（DIAG_KEY），
+   面板自检可见；同时 console.log 供 ProxyPin 日志查看。不含凭据。 */
+function ppDiag(patch) {
+  try {
+    if (!PP_CACHE) PP_CACHE = {};
+    const prev = safeJson(PP_CACHE[DIAG_KEY] || "null", null) || {};
+    for (const k in patch) prev[k] = patch[k];
+    prev.at = nowMs();
+    PP_CACHE[DIAG_KEY] = JSON.stringify(prev);
+    PP_DIRTY = true;
+    if (typeof console !== "undefined" && console.log) {
+      console.log("[sky-login] " + JSON.stringify(patch));
+    }
+  } catch (e) { /* 诊断失败不阻断流量 */ }
+}
+function ppErrText(e) {
+  return String((e && e.message) || e || "unknown").slice(0, 200);
+}
+
 function ppSession(ctx) {
   if (!ctx.session || typeof ctx.session !== "object") ctx.session = {};
   return ctx.session;
@@ -7327,9 +7366,17 @@ async function ppLoad(ctx) {
         for (const k in obj) {
           if (PP_CACHE[k] === undefined) PP_CACHE[k] = obj[k];
         }
+        ppDiag({ ppStore: "loaded", ppStoreKeys: Object.keys(obj).length });
+      } else {
+        ppDiag({ ppStore: "parse_failed" });
       }
+    } else {
+      ppDiag({ ppStore: "no_file" });
     }
-  } catch (e) { /* 首次运行无文件，忽略 */ }
+  } catch (e) {
+    // 首次运行无文件属正常，但要留痕，避免存储故障被静默吞掉
+    ppDiag({ ppStore: "load_error", ppStoreError: ppErrText(e) });
+  }
 }
 
 async function ppFlush() {
@@ -7341,7 +7388,11 @@ async function ppFlush() {
     PP_DIRTY = false;
     if (!exists && typeof f.create === "function") await f.create(true, false);
     await f.writeAsString(JSON.stringify(PP_CACHE), false);
-  } catch (e) { /* 落盘失败时 session 缓存仍在，重启后需重新登录 */ }
+  } catch (e) {
+    // 落盘失败时 session 缓存仍在、重启后需重新登录；留痕供面板诊断
+    PP_DIRTY = true;
+    ppDiag({ ppStoreFlushError: ppErrText(e) });
+  }
 }
 
 function ppFetchHeaders(hdrObj) {
@@ -7450,9 +7501,15 @@ function ppRunCore(phase, reqObj, respObj) {
       globalThis.$script = { type: phase };
       globalThis.$done = finish;
       if (typeof setTimeout === "function") {
-        setTimeout(function () { finish({}); }, 30000);
+        setTimeout(function () {
+          if (!settled) ppDiag({ ppCoreTimeout: phase });
+          finish({});
+        }, 30000);
       }
-      try { main(); } catch (e) { finish({}); }
+      try { main(); } catch (e) {
+        ppDiag({ ppCoreError: phase + ": " + ppErrText(e) });
+        finish({});
+      }
     });
   };
   const result = PP_QUEUE.then(run, run);
@@ -7665,12 +7722,22 @@ async function ppOnResponse(context, request, response) {
    （ProxyPin 约定 onRequest 返回 None 即中断请求）。 */
 async function onRequest(context, request) {
   try { return await ppOnRequest(context, request); }
-  catch (e) { return request; }
+  catch (e) {
+    // 放行原请求保网络，但异常必须留痕：未改写的 uni_sauth 原样
+    // 放行会被服务端校验拒绝，面板 diag 要能看到原因
+    ppDiag({ ppAdapterError: "request: " + ppErrText(e) });
+    try { await ppFlush(); } catch (e2) { /* ignore */ }
+    return request;
+  }
 }
 
 async function onResponse(context, request, response) {
   try { return await ppOnResponse(context, request, response); }
-  catch (e) { return response; }
+  catch (e) {
+    ppDiag({ ppAdapterError: "response: " + ppErrText(e) });
+    try { await ppFlush(); } catch (e2) { /* ignore */ }
+    return response;
+  }
 }
 
 /* ================= 入口分发 ================= */

@@ -442,6 +442,9 @@ function m233SeedStore(extra) {
       .update("POST/ma75/sdk/uni_sauth" + result.body + "\n" + ts + "\n" + nonce)
       .digest("hex");
     check("改写后签名复算正确", result.headers["X-Client-Sign"] === expect);
+    check("改写后 X-Gas-Timestamp 刷新为当前时间（防延迟过期）",
+      Math.abs(Number(ts) - Math.floor(Date.now() / 1000)) <= 5 &&
+      ts !== "1700000000");
     check("无 Content-Length 时不新增（原版）", !("Content-Length" in result.headers));
 
     // official 响应回填（渠道 netease，ma75 不回填 PLATFORM/PAY_CHANNEL）
@@ -1687,7 +1690,7 @@ function m233SeedStore(extra) {
       !/^\s{6}script:/m.test(ov));
     check("覆写版本 1.8.0、同域脚本地址带 ?v=1.8.0 防缓存、interval 3600 与面板 query 入口",
       ov.includes("version: 1.8.0") &&
-      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0") &&
+      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r2") &&
       !ov.includes("raw.githubusercontent") &&
       ov.includes("interval: 3600") && !ov.includes("interval: 21600") &&
       !ov.includes("muse.ai") && ov.includes("(?:/?(?:\\?.*)?|/api/.*)?$") &&
@@ -1825,12 +1828,12 @@ function m233SeedStore(extra) {
       pluginRules.length === 11 &&
       ovMatches.every(pat => plugin.includes(pat.replace(/\//g, "\\/"))) &&
       plugin.includes('argument="platform=loon"') &&
-      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.8\.0/g) || []).length === 11 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
+      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.8\.0-r2/g) || []).length === 11 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
     check("小火箭模块 11 条规则与覆写对应、script-path 全带 ?v=1.8.0",
       srRules.length === 11 &&
       ovMatches.every(pat => sgmod.includes("pattern=" + pat + ",")) &&
       sgmod.includes("argument=platform=shadowrocket") &&
-      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.8\.0/g) || []).length === 11 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
+      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.8\.0-r2/g) || []).length === 11 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
     const hosts6 = [
       "mgbsdk.matrix.netease.com", "beisuye.github.io",
       "mgb-g37.unisdk.netease.com",
@@ -1941,7 +1944,7 @@ function m233SeedStore(extra) {
       ppRule.url.some(u => u.includes("beisuye.github.io/sky-multi-channel-login")) &&
       ppRule.url.some(u => u.includes("service.mkey.163.com")) &&
       ppRule.remoteUrl ===
-        "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0" &&
+        "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r2" &&
       ppRule.script === SCRIPT);
     const ppFilesBefore = ppFiles.size;
     const otherReq = { method: "POST", host: "example.com",

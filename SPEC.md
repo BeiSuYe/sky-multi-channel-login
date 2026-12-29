@@ -632,7 +632,7 @@ create_login 武装 → query 伪造确认、timeout 单位、旁路放行、规
 
 ## 19. ProxyPin 端（1.8.0 恢复正式支持）
 
-> ProxyPin 曾在 1.5.0–1.5.2 作为实验端、1.5.3 移除；1.8.0 起按塑的决定恢复正式支持，四平台口径。分发文件 `sky-multi-channel-login.proxypin.json`：JSON 数组单条脚本对象 `{enabled, name, url, remoteUrl, script}`，`url` 为窄匹配列表（面板、uni_sauth、MPay、4399/vivo 回调，与三平台 11 条规则/6 个 MITM 域名等价），`remoteUrl` 指向同域脚本 `?v=1.8.0`，`script` 内嵌同版完整脚本作兜底。导入方式：ProxyPin 脚本管理页导入该文件 URL 并启用，只启用一个平台。
+> ProxyPin 曾在 1.5.0–1.5.2 作为实验端、1.5.3 移除；1.8.0 起按塑的决定恢复正式支持，四平台口径。分发文件 `sky-multi-channel-login.proxypin.json`：JSON 数组单条脚本对象 `{enabled, name, url, remoteUrl, script}`，`url` 为窄匹配列表（面板、uni_sauth、MPay、4399/vivo 回调，与三平台 11 条规则/6 个 MITM 域名等价），`remoteUrl` 指向同域脚本 `?v=1.8.0-r2`（小修防缓存后缀，版本号仍 1.8.0），`script` 内嵌同版完整脚本作兜底。导入方式：ProxyPin 脚本管理页导入该文件 URL 并启用，只启用一个平台。
 
 ### 19.1 断网问题与直通原则（1.8.0）
 
@@ -648,6 +648,8 @@ create_login 武装 → query 伪造确认、timeout 单位、旁路放行、规
 - 存储：context.session 同步缓存 + 应用支持目录 `sky_multi_channel_login_store.json` 落盘，凭证只存本机 ProxyPin 沙盒，四平台独立、不互通。
 - 本地应答：请求阶段暂存结果、请求体中和为 `{}` 放行真实上游（面板入口 github.io 有真实上游），响应阶段按请求键取暂存整体替换。
 - 安全：ProxyPin 默认根证书与私钥曾全网共享，必须本机重新生成根证书再安装信任，严禁直接信任默认证书；不要导入来源不明的转发配置。
+- 诊断出口：适配层异常、核心超时/异常、存储加载/落盘结果、uni_sauth 命中/改写/透传原因与原始时间戳年龄写入诊断槽，面板自检可见，不含凭据；异常放行保网络但不静默。
+- 时间戳：uni_sauth 改写重签前刷新 X-Gas-Timestamp 为当前时间（保持秒/毫秒格式），避免 prepare/串行队列延迟后原始时间戳过期被服务端拒绝。
 - 真机状态：待塑真机验证（开启后其他软件联网、面板打开、一个渠道登录秒登），未实测前不宣称已通过。
 
 ## 20. 同步原版 v2.1.3（1.7.0）
