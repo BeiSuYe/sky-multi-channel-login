@@ -12,7 +12,7 @@
 "use strict";
 
 var VERSION = "1.8.0";
-var BUILD = "1.8.0-r3"; // 小修构建标识，面板自检显示，确认是否拉到新脚本
+var BUILD = "1.8.0-r4"; // 小修构建标识，面板自检显示，确认是否拉到新脚本
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
@@ -820,19 +820,46 @@ function resign(method, path, query, body, headers) {
     hmacSha256Hex(SIGN_KEY, signMessage(method, path, query, body, headers)));
 }
 
+/* plan 改 FIFO 队列（r4 间歇修复）：游戏可能连发/重试两次 uni_sauth，
+   单槽 plan 会被第二次改写覆盖，第一次响应回填串话、第二次无 plan；
+   透传也不再清 plan，避免误杀仍在等响应的已改写请求。 */
+function readPlans() {
+  try {
+    const raw = $persistentStore.read(PLAN_KEY);
+    if (!raw) return [];
+    const parsed = safeJson(raw, null);
+    if (Array.isArray(parsed)) return parsed;
+    if (isPlainObject(parsed) && Array.isArray(parsed.plans)) return parsed.plans;
+    if (isPlainObject(parsed) && parsed.payload) return [parsed]; // 旧单槽格式
+    return [];
+  } catch (e) { return []; }
+}
 function savePlan(plan) {
-  try { $persistentStore.write(JSON.stringify(plan), PLAN_KEY); } catch (e) { /* ignore */ }
+  try {
+    const now = nowMs();
+    const plans = readPlans().filter(function (x) {
+      return x && Math.abs(now - Number(x.at || 0)) <= 30000;
+    });
+    plans.push(plan);
+    while (plans.length > 4) plans.shift();
+    $persistentStore.write(JSON.stringify({ plans: plans }), PLAN_KEY);
+  } catch (e) { /* ignore */ }
 }
 function clearPlan() {
   try { $persistentStore.write("", PLAN_KEY); } catch (e) { /* ignore */ }
 }
 function takePlan() {
   try {
-    const raw = $persistentStore.read(PLAN_KEY);
-    $persistentStore.write("", PLAN_KEY);
-    if (!raw) return null;
-    const plan = safeJson(raw, null);
-    if (!plan || Math.abs(nowMs() - Number(plan.at || 0)) > 30000) return null; // TTL 30 秒
+    const plans = readPlans();
+    let plan = null;
+    while (plans.length) {
+      const cand = plans.shift();
+      if (cand && Math.abs(nowMs() - Number(cand.at || 0)) <= 30000) {
+        plan = cand; break;
+      }
+    }
+    $persistentStore.write(plans.length
+      ? JSON.stringify({ plans: plans }) : "", PLAN_KEY);
     return plan;
   } catch (e) { return null; }
 }
@@ -840,7 +867,7 @@ function takePlan() {
 function finishPassthrough(state, mode, reason) {
   recordMpayDiag(state, { uniSauthResult: "passthrough",
     uniSauthReason: String(reason || ""), uniSauthMode: mode });
-  clearPlan();
+  // 不清 plan 队列：已改写请求可能仍在等响应回填（r4）
   state.lastRewrite = { at: nowMs(), mode: mode, result: "passthrough", reason: reason };
   saveState(state);
   $done({});
@@ -928,7 +955,9 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
     return;
   }
   const gasTs = Number(headerGet(req.headers, "X-Gas-Timestamp") || 0);
+  const prevDiag = readMpayDiag() || {};
   recordMpayDiag(state, { stage: "uni_sauth_request", gameId: GAME_ID,
+    uniSauthCount: Number(prevDiag.uniSauthCount || 0) + 1,
     uniSauthSign: "ok", uniSauthMode: mode, uniSauthResult: "hit",
     uniSauthTsAgeSec: gasTs > 0
       ? Math.round(nowMs() / 1000 - (gasTs >= 1e12 ? gasTs / 1000 : gasTs))
@@ -1061,8 +1090,21 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
   }
   const ctx = makeCtx(state);
   let prepareDone = false;
+  let prepareAttempts = 0;
+  const prepareStartedAt = nowMs();
   const prepareCb = function (err, session) {
-    if (prepareDone) return; prepareDone = true;
+    if (prepareDone) return;
+    if ((err || !session) && prepareAttempts < 2) {
+      // 间歇修复（r4）：渠道续期偶发网络失败时原样透传桥身份请求必被
+      // 服务端拒绝并弹通用失败；先自动重试一次 prepare 再决定透传。
+      recordDiag(state, mode, false, (err && err.stage) || "prepare",
+        ((err && err.message) || "准备会话失败") + "，自动重试");
+      runPrepare();
+      return;
+    }
+    prepareDone = true;
+    recordMpayDiag(state, { uniSauthPrepareMs: nowMs() - prepareStartedAt,
+      uniSauthPrepareAttempts: prepareAttempts });
     if (err || !session) {
       recordDiag(state, mode, false, (err && err.stage) || "prepare",
         (err && err.message) || "准备会话失败");
@@ -1102,8 +1144,12 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
       strictUrlEncodeValues: !!session.strictUrlEncodeValues,
       escapeSlash: !!session.escapeSlash });
   };
-  try { adapter.prepare(ctx, account, prepareCb); }
-  catch (e) { prepareCb({ stage: "prepare", message: String(e && e.message || e) }, null); }
+  const runPrepare = function () {
+    prepareAttempts++;
+    try { adapter.prepare(ctx, account, prepareCb); }
+    catch (e) { prepareCb({ stage: "prepare", message: String(e && e.message || e) }, null); }
+  };
+  runPrepare();
 }
 
 /* ---------------- uni_sauth response 回填 ---------------- */
@@ -1880,8 +1926,12 @@ function _hwGameAuth(ctx, account, retried, done) {
     }, function (herr, res) {
       if (herr) { done(herr, null); return; }
       var j = res.json || {};
-      if (String(j.rtnCode) === "2" && !retried) {
-        ctx.logDiag("huawei", "huawei.gameAuthSign", false, "rtnCode=2，刷新重试");
+      if (!retried && (String(j.rtnCode) !== "0" || !j.playerId ||
+          !j.gameAuthSign || !j.ts)) {
+        // 缓存 accessToken 可能已被服务端提前失效（不只 rtnCode=2）：
+        // 强制刷新后重试一次，避免间歇 prepare 失败透传（r4）。
+        ctx.logDiag("huawei", "huawei.gameAuthSign", false,
+          "rtnCode=" + _caStr(j.rtnCode) + "，刷新重试");
         account.cred.accessToken = "";
         account.cred.accessExpireAt = 0;
         _hwGameAuth(ctx, account, true, done);
@@ -6658,7 +6708,7 @@ function renderPanelHtml() {
 'lines.push("exchange "+(md.exchangeVia||"-")+" · uni_sauth 签名 "+(md.uniSauthSign||"-")+',
 '(md.uniSauthBackfill?" · 回填 "+md.uniSauthBackfill:""));',
 'if(md.reason)lines.push("未确认原因："+md.reason);',
-'if(md.uniSauthResult)lines.push("uni_sauth "+md.uniSauthResult+" · 模式 "+(md.uniSauthMode||"-")+(md.uniSauthReason?" · "+md.uniSauthReason:"")+(md.uniSauthTsAgeSec!=null?" · 时间戳年龄 "+md.uniSauthTsAgeSec+"s":""));',
+'if(md.uniSauthResult)lines.push("uni_sauth "+md.uniSauthResult+" · 模式 "+(md.uniSauthMode||"-")+(md.uniSauthReason?" · "+md.uniSauthReason:"")+(md.uniSauthTsAgeSec!=null?" · 时间戳年龄 "+md.uniSauthTsAgeSec+"s":"")+(md.uniSauthCount?" · 第"+md.uniSauthCount+"次":"")+(md.uniSauthPrepareMs!=null?" · prepare "+md.uniSauthPrepareMs+"ms/"+(md.uniSauthPrepareAttempts||1)+"次尝试":""));',
 'if(md.ppStore||md.ppAdapterError||md.ppCoreError||md.ppCoreTimeout)lines.push("ProxyPin 存储 "+(md.ppStore||"-")+(md.ppStoreError?" ("+md.ppStoreError+")":"")+(md.ppStoreFlushError?" · 落盘失败 "+md.ppStoreFlushError:"")+(md.ppAdapterError?" · 适配层异常 "+md.ppAdapterError:"")+(md.ppCoreError?" · 核心异常 "+md.ppCoreError:"")+(md.ppCoreTimeout?" · 核心超时 "+md.ppCoreTimeout:""))}',
 '$("diag").textContent=lines.join("\\n");',
 'bind()}',

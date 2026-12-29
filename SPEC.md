@@ -632,7 +632,7 @@ create_login 武装 → query 伪造确认、timeout 单位、旁路放行、规
 
 ## 19. ProxyPin 端（1.8.0 恢复正式支持）
 
-> ProxyPin 曾在 1.5.0–1.5.2 作为实验端、1.5.3 移除；1.8.0 起按塑的决定恢复正式支持，四平台口径。分发文件 `sky-multi-channel-login.proxypin.json`：JSON 数组单条脚本对象 `{enabled, name, url, remoteUrl, script}`，`url` 为窄匹配列表（面板、uni_sauth、MPay、4399/vivo 回调，与三平台 11 条规则/6 个 MITM 域名等价），`remoteUrl` 指向同域脚本 `?v=1.8.0-r3`（小修防缓存后缀，版本号仍 1.8.0），`script` 内嵌同版完整脚本作兜底。导入方式：ProxyPin 脚本管理页导入该文件 URL 并启用，只启用一个平台。
+> ProxyPin 曾在 1.5.0–1.5.2 作为实验端、1.5.3 移除；1.8.0 起按塑的决定恢复正式支持，四平台口径。分发文件 `sky-multi-channel-login.proxypin.json`：JSON 数组单条脚本对象 `{enabled, name, url, remoteUrl, script}`，`url` 为窄匹配列表（面板、uni_sauth、MPay、4399/vivo 回调，与三平台 11 条规则/6 个 MITM 域名等价），`remoteUrl` 指向同域脚本 `?v=1.8.0-r4`（小修防缓存后缀，版本号仍 1.8.0），`script` 内嵌同版完整脚本作兜底。导入方式：ProxyPin 脚本管理页导入该文件 URL 并启用，只启用一个平台。
 
 ### 19.1 断网问题与直通原则（1.8.0）
 
