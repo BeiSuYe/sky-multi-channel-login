@@ -15,7 +15,7 @@
 "use strict";
 
 var VERSION = "1.9.0";
-var BUILD = "1.9.0-r2"; // 小修构建标识，面板自检显示，确认是否拉到新脚本
+var BUILD = "1.9.0-r3"; // 小修构建标识，面板自检显示，确认是否拉到新脚本
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
@@ -9844,13 +9844,13 @@ function renderPanelHtml() {
 'var act=accts.filter(function(a){return a.selected})[0];',
 'var sub=active?("生效中"+(act&&(act.nick||act.uid)?" · "+(act.nick||act.uid):"")):',
 'expired?"已过期":accts.length>1?(accts.length+"个账号"):accts.length?',
-'(accts[0].nick||accts[0].uid||"已登录"):("未登录"+(c.tested?"":" · 未实测"));',
+'(accts[0].nick||accts[0].uid||"已登录"):"未登录";',
 'return "<button class=\\"tile"+((view&&(viewPicked||active))?" on":"")+"\\" data-tile=\\""+t[0]+"\\""+',
 '(t[2]?" data-entry=\\""+t[2]+"\\"":"")+">"+esc(t[1])+',
 '"<span class=\\"tmeta\\""+(expired?" style=\\"color:var(--danger)\\"":"")+">"+esc(sub)+"</span></button>"}).join("");',
 'var vc=chan(viewChannel);',
 'var vaccts=tileAccounts(vc,viewEntry);',
-'$("acctitle").textContent=chanLabel(viewChannel,viewEntry)+"渠道服"+(vc.tested?"":"（未实测）");',
+'$("acctitle").textContent=chanLabel(viewChannel,viewEntry)+"渠道服";',
 'var vsel=vaccts.filter(function(a){return a.id===viewAccountId})[0]||',
 'vaccts.filter(function(a){return a.selected})[0]||vaccts[0]||null;',
 'if(vsel)viewAccountId=vsel.id;',
@@ -9998,7 +9998,6 @@ function renderPanelHtml() {
 '$("qrbox").style.display="none";$("qrfold").style.display="none";showLogin("");',
 'loginMsg("正在发起登录…");',
 'var ch=chan(channel);',
-'if(ch&&!ch.tested)loginMsg("该渠道未实测（无测试账号），流程可能走不通。正在发起…");',
 'if(channel==="myapp"&&entry){doStart(channel,{entry:entry});return}',
 'if(channel==="myapp"){',
 'showLogin("<div class=\\"form\\"><div class=\\"inline\\">"+',
