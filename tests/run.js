@@ -247,6 +247,12 @@ function m233SeedStore(extra) {
       html.indexOf('id="gameTabs"') >= 0 &&
       html.indexOf('class=\\"gamepill') >= 0 &&
       html.indexOf("data-game") >= 0);
+    check("游戏栏上下两栏每行三个不横滑、窄屏名防溢出",
+      html.indexOf(".gamerow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px") >= 0 &&
+      html.indexOf("overflow-x:auto") < 0 &&
+      html.indexOf(".gamerow::-webkit-scrollbar") < 0 &&
+      html.indexOf(".gname{overflow:hidden;text-overflow:ellipsis") >= 0 &&
+      html.indexOf('class=\\"gname\\"') >= 0);
     check("右上角 GitHub 指向公开仓库且无 Bilibili 链接",
       html.indexOf('href="https://github.com/BeiSuYe/sky-multi-channel-login"') >= 0 &&
       html.indexOf("sky-multi-channel-login-private") < 0 &&
@@ -260,9 +266,12 @@ function m233SeedStore(extra) {
       const idx = order.map(x => html.indexOf(x));
       return idx.every((v, i) => v >= 0 && (i === 0 || v > idx[i - 1]));
     })());
-    check("账号下拉启用与删除按钮", html.indexOf('id=\\"acctSel\\"') >= 0 &&
-      html.indexOf('id=\\"delBtn\\"') >= 0 &&
-      html.indexOf("(生效中)") >= 0 &&
+    check("账号行启用与删除按钮（启用在×左边）",
+      html.indexOf('data-enable=\\""+esc(a.id)') >= 0 &&
+      html.indexOf('data-del=\\""+esc(a.id)') >= 0 &&
+      html.indexOf('data-enable') < html.indexOf('data-del') &&
+      html.indexOf('id=\\"acctSel\\"') < 0 &&
+      html.indexOf("生效中") >= 0 &&
       html.indexOf('id="verifyBtn"') >= 0 &&
       html.indexOf('id="addBtn"') >= 0);
     const m = html.match(/<script>([\s\S]*)<\/script>/);
@@ -303,17 +312,16 @@ function m233SeedStore(extra) {
       html.indexOf('id="qrfold"') >= 0 &&
       html.indexOf("二维码生成失败，请用下方网页登录") >= 0 &&
       html.indexOf('$("qrtext").textContent=r.qrText') < 0);
-    check("tile 点击有账号自动启用、无账号只查看",
+    check("tile 点击只选中查看、不直接切换生效",
       html.indexOf('var nextChannel=el.getAttribute("data-tile");') >= 0 &&
-      html.indexOf("viewChannel=nextChannel;viewEntry=nextEntry;viewPicked=true;") >= 0 &&
-      html.indexOf("var accts=c?tileAccounts(c,viewEntry):[];") >= 0 &&
-      html.indexOf("enableAccount(viewChannel,pick.id)") >= 0 &&
+      html.indexOf("viewChannel=nextChannel;viewEntry=nextEntry;viewPicked=true;viewAccountId=null;") >= 0 &&
+      html.indexOf("enableAccount(viewChannel,pick.id)") < 0 &&
       html.indexOf('data-tile");setMode') < 0);
     check("瓷砖高亮跟随点选渠道、生效未选中不高亮、官服格选渠道时不高亮",
       html.indexOf('class=\\"tile"+((view&&(viewPicked||active))?" on":"")') >= 0 &&
       html.indexOf('(active?" on":"")+(view?" view":"")') < 0 &&
-      html.indexOf('$("offIos").className="offcell"+(state.activeMode==="ios"&&!viewPicked?" on":"")') >= 0 &&
-      html.indexOf('$("offAndroid").className="offcell"+(state.activeMode==="official"&&!viewPicked?" on":"")') >= 0 &&
+      html.indexOf('$("offIos").className="offcell"+(state.activeMode==="ios"?" on":"")') >= 0 &&
+      html.indexOf('$("offAndroid").className="offcell"+(state.activeMode==="official"?" on":"")') >= 0 &&
       html.indexOf(".tile.view") < 0);
     check("未登录渠道提示当前选择请添加账号、有账号不显示",
       html.indexOf("当前选择 ") >= 0 &&
@@ -321,10 +329,10 @@ function m233SeedStore(extra) {
       html.indexOf('class=\\"selhint\\"') >= 0 &&
       html.indexOf("else html=") >= 0 &&
       html.indexOf("未保存账号，点右上角添加") < 0);
-    check("顶部状态条跟随所选渠道有/无账号文案",
-      html.indexOf('"当前生效："+chanLabel(viewChannel,viewEntry)+"渠道 · "') >= 0 &&
-      html.indexOf('"渠道 · 未绑定账户，请先绑定"') >= 0 &&
-      html.indexOf("viewPicked&&viewChan") >= 0 &&
+    check("顶部生效名恒跟随启用账号、不跟随查看渠道",
+      html.indexOf('$("curmode").textContent="当前生效："+(isChannel?chanLabel(cur.id,curEntry)+"渠道":') >= 0 &&
+      html.indexOf('sel?" · "+(sel.nick||sel.uid)') >= 0 &&
+      html.indexOf("viewPicked&&viewChan") < 0 &&
       html.indexOf("viewPicked=false;clearLoginState();") >= 0);
     check("切渠道清登录会话二维码与官方页链接、异步结果防串渠道",
       html.indexOf("function clearLoginState(){stopPoll();") >= 0 &&
@@ -360,12 +368,126 @@ function m233SeedStore(extra) {
     check("多账号瓷砖副标显示账号数与生效昵称",
       html.indexOf('accts.length+"个账号"') >= 0 &&
       html.indexOf('"生效中"+(act') >= 0);
-    check("单账号下拉点击/聚焦触发启用且失败有提示",
-      html.indexOf("acctSel.onclick=enableFromSelect") >= 0 &&
-      html.indexOf("acctSel.onfocus=enableFromSelect") >= 0 &&
-      html.indexOf("acctSel.onchange=function(){enableAccount(viewChannel,acctSel.value)}") >= 0 &&
+    check("点账号行只查看、点启用才生效且失败有提示",
+      html.indexOf('document.querySelectorAll("[data-acctrow]")') >= 0 &&
+      html.indexOf('viewAccountId=el.getAttribute("data-acctrow");render()') >= 0 &&
+      html.indexOf('document.querySelectorAll("[data-enable]")') >= 0 &&
+      html.indexOf("enableAccount(viewChannel,id)") >= 0 &&
+      html.indexOf("acctSel.onclick") < 0 &&
+      html.indexOf(".acctitem.on{border-color:var(--accent);background:var(--accent-bg)}") >= 0 &&
+      html.indexOf("button.btn.enablebtn.on{background:var(--accent)") >= 0 &&
       html.indexOf('toast(r.error||"启用失败")') >= 0 &&
       html.indexOf('toast("启用失败，确认代理已开启后重试")') >= 0);
+    // 假 DOM 实跑面板脚本：点瓷砖/账号行不生效，点启用才生效
+    {
+      const panelJs = html.match(/<script>([\s\S]*)<\/script>/)[1];
+      const server = {
+        version: "1.9.0", build: "1.9.0-r1", platform: "stash",
+        activeGame: "ma75", activeMode: "ios",
+        game: { id: "ma75", name: "光·遇", appScheme: "scheme-ma75" },
+        games: [{ id: "ma75", name: "光·遇" }, { id: "g66", name: "明日之后" }],
+        settings: { rememberQr: true }, bridge: null,
+        channels: [
+          { id: "ios", name: "官服 iOS", kind: "official", tested: true, accounts: [] },
+          { id: "official", name: "官服安卓", kind: "official", tested: true, accounts: [] },
+          { id: "huawei", name: "华为", kind: "channel", tested: true, accounts: [
+            { id: "huawei:u1", uid: "u1", nick: "号一", selected: true, updatedAt: 1 },
+            { id: "huawei:u2", uid: "u2", nick: "号二", selected: false, updatedAt: 2 }] },
+          { id: "honor_sdk", name: "荣耀", kind: "channel", tested: false, accounts: [
+            { id: "honor_sdk:u3", uid: "u3", nick: "荣耀号", selected: true, updatedAt: 3 }] }
+        ]
+      };
+      const calls = [];
+      const els = {};
+      const mkEl = () => ({ style: {}, className: "", textContent: "",
+        innerHTML: "", disabled: false, href: "", onclick: null,
+        scrollIntoView() {} });
+      let bound = {};
+      const documentStub = {
+        hidden: false,
+        addEventListener() {},
+        getElementById(id) { return els[id] || (els[id] = mkEl()); },
+        querySelectorAll(sel) {
+          const attr = sel.replace(/^\[|\]$/g, "");
+          const src = ["gameTabs", "tiles", "channels"]
+            .map(id => (els[id] && els[id].innerHTML) || "").join("\n");
+          const out = [];
+          for (const tag of src.match(/<[^>]+>/g) || []) {
+            const m = tag.match(new RegExp(attr + '="([^"]*)"'));
+            if (!m) continue;
+            const entry = tag.match(/data-entry="([^"]*)"/);
+            const el = mkEl();
+            el.getAttribute = (n) => n === attr ? m[1]
+              : n === "data-entry" ? (entry ? entry[1] : null) : null;
+            out.push(el);
+          }
+          bound[attr] = out;
+          return out;
+        }
+      };
+      const sandbox = {
+        console, setTimeout, clearTimeout, AbortController,
+        location: { pathname: "/sky-multi-channel-login/" },
+        document: documentStub,
+        window: { addEventListener() {} },
+        navigator: {},
+        confirm: () => true,
+        fetch(url, opt) {
+          const body = opt && opt.body ? JSON.parse(opt.body) : {};
+          calls.push({ url, body });
+          if (url.includes("/api/account/select")) {
+            server.activeMode = body.channel;
+            for (const c of server.channels)
+              for (const a of c.accounts)
+                a.selected = c.id === body.channel && a.id === body.id;
+          }
+          const payload = JSON.parse(JSON.stringify(server));
+          return Promise.resolve({ ok: true, json: () => Promise.resolve(payload) });
+        }
+      };
+      sandbox.globalThis = sandbox;
+      vm.createContext(sandbox);
+      vm.runInContext(panelJs, sandbox);
+      const tick = () => new Promise(r => setTimeout(r, 10));
+      await tick();
+      const selects = () => calls.filter(c => c.url.includes("/api/account/select")).length;
+      const find = (attr, val) =>
+        (bound[attr] || []).filter(e => e.getAttribute(attr) === val)[0];
+      check("面板初始顶部显示官服生效", els.curmode.textContent.includes("官服 iOS"));
+      find("data-tile", "huawei").onclick();
+      await tick();
+      check("点渠道瓷砖只查看不生效",
+        selects() === 0 && els.curmode.textContent.includes("官服 iOS") &&
+        els.channels.innerHTML.includes("号一") &&
+        els.channels.innerHTML.includes("号二"));
+      find("data-acctrow", "huawei:u2").onclick({ target: {} });
+      await tick();
+      check("点账号行只查看不生效",
+        selects() === 0 && els.curmode.textContent.includes("官服 iOS"));
+      find("data-enable", "huawei:u2").onclick();
+      await tick();
+      const rowsHtml = els.channels.innerHTML;
+      check("点启用才生效、行与按钮绿色高亮、顶部名跟随",
+        selects() === 1 &&
+        els.curmode.textContent.includes("华为渠道 · 号二") &&
+        /acctitem on view" data-acctrow="huawei:u2"/.test(rowsHtml) &&
+        /enablebtn on" data-enable="huawei:u2"/.test(rowsHtml) &&
+        !/acctitem on[^"]*" data-acctrow="huawei:u1"/.test(rowsHtml) &&
+        !/enablebtn on" data-enable="huawei:u1"/.test(rowsHtml));
+      find("data-tile", "honor_sdk").onclick();
+      await tick();
+      check("启用后点其他渠道瓷砖不改变生效账号",
+        selects() === 1 && els.curmode.textContent.includes("华为渠道 · 号二"));
+      find("data-tile", "huawei").onclick();
+      await tick();
+      find("data-enable", "huawei:u1").onclick();
+      await tick();
+      check("多账号点哪个启用生效哪个",
+        selects() === 2 &&
+        els.curmode.textContent.includes("华为渠道 · 号一") &&
+        /enablebtn on" data-enable="huawei:u1"/.test(els.channels.innerHTML) &&
+        !/enablebtn on" data-enable="huawei:u2"/.test(els.channels.innerHTML));
+    }
     check("页脚生效说明与诊断折叠",
       html.indexOf("需在游戏内重新登录或重开游戏才会生效") >= 0 &&
       html.indexOf('class="diagdetails"') >= 0 &&
@@ -1802,9 +1924,9 @@ function m233SeedStore(extra) {
       matches.length === 15 &&
       names.filter(n => n === "sky-multi-channel-login").length >= 15 &&
       !/^\s{6}script:/m.test(ov));
-    check("覆写版本 1.9.0、同域脚本地址带 ?v=1.9.0 防缓存、interval 3600 与面板 query 入口",
+    check("覆写版本 1.9.0、同域脚本地址带 ?v=1.9.0-r1 防缓存、interval 3600 与面板 query 入口",
       ov.includes("version: 1.9.0") &&
-      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.9.0") &&
+      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.9.0-r1") &&
       !ov.includes("raw.githubusercontent") &&
       ov.includes("interval: 3600") && !ov.includes("interval: 21600") &&
       !ov.includes("muse.ai") && ov.includes("(?:/?(?:\\?.*)?|/(?:api|kuaishou/callback)/.*)?$") &&
@@ -1836,18 +1958,18 @@ function m233SeedStore(extra) {
       !re.test("https://sky-multi-channel-login.com/") &&
       !re.test("https://sky-multi-channel-login.com/api/status") &&
       !re.test(base + "/sky-multi-channel-login.js") &&
-      !re.test(base + "/sky-multi-channel-login.js?v=1.9.0") &&
+      !re.test(base + "/sky-multi-channel-login.js?v=1.9.0-r1") &&
       !re.test(base + "/sky-multi-channel-login.stoverride") &&
       !re.test(base + "/sky-multi-channel-login.plugin") &&
       !re.test(base + "/sky-multi-channel-login.sgmodule") &&
       !re.test(base + "/README.md") && !re.test(base + "/index.html"));
     // 脚本内判定双保险：旧规则误送静态文件进来也直接放行
     const dl = await runScenario({ request: {
-      url: base + "/sky-multi-channel-login.js?v=1.9.0", method: "GET", headers: {} } });
+      url: base + "/sky-multi-channel-login.js?v=1.9.0-r1", method: "GET", headers: {} } });
     check("同域带 ?v= 脚本下载请求脚本内放行",
       Object.keys(dl.result).length === 0);
-    check("带 ?v=1.9.0 脚本地址面板正则与 isPanelRequest 均不拦截",
-      !re.test(base + "/sky-multi-channel-login.js?v=1.9.0") &&
+    check("带 ?v=1.9.0-r1 脚本地址面板正则与 isPanelRequest 均不拦截",
+      !re.test(base + "/sky-multi-channel-login.js?v=1.9.0-r1") &&
       Object.keys(dl.result).length === 0 &&
       SCRIPT.includes('var VERSION = "1.9.0"') &&
       !SCRIPT.includes("axing" + "817") && !SCRIPT.includes("AXING" + "817"));
@@ -1939,16 +2061,16 @@ function m233SeedStore(extra) {
     const ovMatches = [...ov2.matchAll(/- match: (.+)/g)].map(m => m[1].trim());
     const pluginRules = plugin.split("\n").filter(l => l.startsWith("http-"));
     const srRules = sgmod.split("\n").filter(l => l.startsWith("sky-"));
-    check("Loon 插件 15 条规则与覆写对应、script-path 全带 ?v=1.9.0",
+    check("Loon 插件 15 条规则与覆写对应、script-path 全带 ?v=1.9.0-r1",
       pluginRules.length === 15 &&
       ovMatches.every(pat => plugin.includes(pat.replace(/\//g, "\\/"))) &&
       plugin.includes('argument="platform=loon"') &&
-      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.9\.0/g) || []).length === 15 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
-    check("小火箭模块 15 条规则与覆写对应、script-path 全带 ?v=1.9.0",
+      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.9\.0-r1/g) || []).length === 15 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
+    check("小火箭模块 15 条规则与覆写对应、script-path 全带 ?v=1.9.0-r1",
       srRules.length === 15 &&
       ovMatches.every(pat => sgmod.includes("pattern=" + pat + ",")) &&
       sgmod.includes("argument=platform=shadowrocket") &&
-      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.9\.0/g) || []).length === 15 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
+      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.9\.0-r1/g) || []).length === 15 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
     const hosts11 = [
       "mgbsdk.matrix.netease.com", "beisuye.github.io",
       "mgb-g37.unisdk.netease.com",
@@ -2026,7 +2148,7 @@ function m233SeedStore(extra) {
     const statusPayload = JSON.parse(statusResp.body);
     check("ProxyPin 状态接口平台标识",
       statusPayload.ok && statusPayload.platform === "proxypin" &&
-      statusPayload.build === "1.9.0");
+      statusPayload.build === "1.9.0-r1");
     const settingsReq = { method: "POST", host: "beisuye.github.io",
       path: "/sky-multi-channel-login/api/settings", queries: {},
       headers: { "Content-Type": "application/json" },
@@ -2078,8 +2200,9 @@ function m233SeedStore(extra) {
         "https://mgbsdk.matrix.netease.com/ma75/sdk/uni_sauth") &&
       !new RegExp(ppRule.url.replace(/\*/g, ".*")).test(
         "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js") &&
-      !("remoteUrl" in ppRule) && ppRule.name.includes("1.9.0") &&
-      ppRule.script === SCRIPT && ppRule.script.includes('var VERSION = "1.9.0"'));
+      !("remoteUrl" in ppRule) && ppRule.name.includes("1.9.0-r1") &&
+      ppRule.script === SCRIPT && ppRule.script.includes('var VERSION = "1.9.0"') &&
+      ppRule.script.includes('var BUILD = "1.9.0-r1"'));
     const ppRe = new RegExp(ppRule.url.replace(/\*/g, ".*"));
     check("ProxyPin 单条宽正则目标覆盖全且非目标不匹配",
       ["https://beisuye.github.io/sky-multi-channel-login",
@@ -2616,7 +2739,9 @@ function m233SeedStore(extra) {
       vinfo.version === "1.9.0" && !!vinfo.summary &&
       Array.isArray(vinfo.changelog) && vinfo.changelog.length >= 5 &&
       SCRIPT.includes('var VERSION = "1.9.0"') &&
-      readme.includes("当前版本 **1.9.0**") &&
+      SCRIPT.includes('var BUILD = "1.9.0-r1"') &&
+      readme.includes("当前版本 **1.9.0**") && readme.includes("1.9.0-r1") &&
+      spec.includes("1.9.0-r1") &&
       readme.includes("同步原版 Naptila/netease-android v2.1.3") &&
       spec.includes("同步原版 v2.1.3（1.7.0）") &&
       spec.includes("893d785"));

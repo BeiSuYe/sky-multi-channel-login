@@ -1,7 +1,7 @@
 # Sky Multi-Channel Login 机制拆解与架构规格
 
 > 网易多游戏多渠道登入器（自研净室重写版）规格书
-> 当前发布版本：1.9.0（以仓库根目录 `version.json` 为准；脚本 `VERSION`、三平台规则文件版本与脚本 URL 查询串、README 版本行与更新记录须同值。版本号只在大改动时升级，小修改不升版；本文档修订本身不升版本号）
+> 当前发布版本：1.9.0，构建标识 1.9.0-r1（以仓库根目录 `version.json` 为准；脚本 `VERSION`、三平台规则文件版本与脚本 URL 查询串、README 版本行与更新记录须同值。版本号只在大改动时升级，小修改不升版；本文档修订本身不升版本号）
 > 形态：Stash（.stoverride）/ Loon（.plugin）/ Shadowrocket（.sgmodule）/ ProxyPin（.proxypin.json）四平台共用同一份脚本 `sky-multi-channel-login.js`，核心登录逻辑不分叉，平台差异收敛在脚本适配层；控制台唯一入口 https://beisuye.github.io/sky-multi-channel-login/ ；不越狱、不改 IPA、不重签名。
 > 托管：公开仓库 `BeiSuYe/sky-multi-channel-login` 与 GitHub Pages 同域托管面板 `index.html`、脚本、三平台规则文件与 `version.json`；私有备份仓库同步备份，不作为对外分发入口。用户导入一次后经订阅刷新自动拉取脚本更新，面板「检查更新」为手动触发（见 3.3、8.3、20.6）。
 
@@ -875,7 +875,8 @@ g37 华为 `extra_sdk_info`、ma78 华为 `openid_auth`
   存量兼容。diag/pendingLogin/pendingCapture 用 scopedKey
   隔离，plan/预热缓存按游戏分键，合并式保存含 games 与
   pendingCapture 子键合并防并发覆盖。
-- 面板：顶部六游戏 tabs（横向滚动，当前游戏 pill 带模式
+- 面板：顶部六游戏 tabs（1.9.0-r1 起上下两栏、每行三个、
+  grid 三列两行全部可见不横滑，当前游戏 pill 带模式
   badge），其下官服双格、当前生效、记住扫码、打开游戏
   （label/scheme 按当前游戏）、渠道瓷砖（按矩阵过滤）、
   账号区、自检诊断、ProxyPin 提示卡、检查更新；配色
@@ -887,7 +888,7 @@ g37 华为 `extra_sdk_info`、ma78 华为 `openid_auth`
   tested:false）。
 - 规则：四平台 15 条、MITM 11 域名（新增 muc/safe/id/
   titan.heytap.com、open.kuaishou.com）；三平台脚本
-  `?v=1.9.0`；ProxyPin 纯内嵌脚本、去 remoteUrl，单条
+  `?v=1.9.0-r1`（1.9.0 发布时为 `?v=1.9.0`）；ProxyPin 纯内嵌脚本、去 remoteUrl，单条
   宽正则（无逗号）扩展 heytap/快手/面板回调，更新须删
   旧规则重导入。
 - 保留差异（与原版）：应用宝微信/QQ 合并单渠道双瓷砖
@@ -903,3 +904,27 @@ g37 华为 `extra_sdk_info`、ma78 华为 `openid_auth`
   快手授权链、g37 模拟器桥、ma78 华为 openid、
   h55/u5/ma78 PLATFORM 回填、ProxyPin 纯内嵌重导入、
   光遇华为秒登回归；另 r9 华为/荣耀扫码重验仍待完成。
+
+### 25.3 游戏栏两栏小修（1.9.0-r1）
+
+塑原话：「把这个面板的游戏栏不要左右滑动的，要分成上下
+两栏的那种，就是往后面排，那种游戏栏」。小修不升版：
+版本号仍 1.9.0，构建标识 1.9.0-r1，三平台脚本查询串
+`?v=1.9.0-r1`，ProxyPin 纯内嵌重新生成（无 remoteUrl、
+内嵌与主脚本一致，删旧规则重导入）。
+`.gamerow` 由 flex + `overflow-x:auto` 横滑改为
+`grid-template-columns:repeat(3,minmax(0,1fr))` 三列两行，
+六游戏按原顺序全部可见；pill 居中、游戏名 `.gname`
+省略号防窄屏溢出，选中态（黑绿 accent + 模式 badge）
+不变。账号启用交互同轮改：账号区每账号一行（`.acctitem`），
+× 左边「启用」按钮（`data-enable`）；点渠道瓷砖只设
+viewChannel/viewPicked 查看、点账号行只设 viewAccountId
+查看详情，均不调 `/api/account/select`；点启用才调
+select 原子启用（activeMode + selected），启用行与按钮
+绿色高亮（`.on`），未启用不变色；顶部 curmode 恒显示
+当前生效渠道与启用账号名，不跟随查看渠道；小号切换行
+只对已启用账号显示（后端作用于 selected 账号），检测续期
+作用于当前查看账号。只改面板游戏栏与账号启用交互，
+不动登录核心、华为已通 uni_sauth/prepare 路径与渠道
+矩阵。待真机验证：四平台面板两栏显示、切游戏、窄屏
+文字不溢出、点瓷砖/账号行不生效与点启用生效。
