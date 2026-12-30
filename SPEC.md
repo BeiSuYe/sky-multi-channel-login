@@ -1,7 +1,7 @@
 # Sky Multi-Channel Login 机制拆解与架构规格
 
 > 网易多游戏多渠道登入器（自研净室重写版）规格书
-> 当前发布版本：1.9.0，构建标识 1.9.0-r1（以仓库根目录 `version.json` 为准；脚本 `VERSION`、三平台规则文件版本与脚本 URL 查询串、README 版本行与更新记录须同值。版本号只在大改动时升级，小修改不升版；本文档修订本身不升版本号）
+> 当前发布版本：1.9.0，构建标识 1.9.0-r2（以仓库根目录 `version.json` 为准；脚本 `VERSION`、三平台规则文件版本与脚本 URL 查询串、README 版本行与更新记录须同值。版本号只在大改动时升级，小修改不升版；本文档修订本身不升版本号）
 > 形态：Stash（.stoverride）/ Loon（.plugin）/ Shadowrocket（.sgmodule）/ ProxyPin（.proxypin.json）四平台共用同一份脚本 `sky-multi-channel-login.js`，核心登录逻辑不分叉，平台差异收敛在脚本适配层；控制台唯一入口 https://beisuye.github.io/sky-multi-channel-login/ ；不越狱、不改 IPA、不重签名。
 > 托管：公开仓库 `BeiSuYe/sky-multi-channel-login` 与 GitHub Pages 同域托管面板 `index.html`、脚本、三平台规则文件与 `version.json`；私有备份仓库同步备份，不作为对外分发入口。用户导入一次后经订阅刷新自动拉取脚本更新，面板「检查更新」为手动触发（见 3.3、8.3、20.6）。
 
@@ -508,7 +508,7 @@ QQ 流程（扫码/一键授权）：
 - create_login：request 把 query `cv` 强制改 `c3.15.0`（iOS 原生 cv 不支持扫码方式，是「暂不支持该登录方式」主因之一）；game id 取 `jf_game_id`/`game_id` 最后段。response 含 uuid 且桥就绪时武装 pendingBridgeQr 并改 `query_interval=1`。
 - qrcode/query：uuid 与 pending 一致、120 秒内、桥就绪才伪造：删顶层 code/reason，`qrcode{status:2,uuid,valid:1}`，`login_info{login_channel:"netease",code:"netease_qr_bridge_"+uuid}`，写 confirmedAt。
 - exchange_token（users/login/qrcode/exchange_token）：request 含桥 code 写 15 秒 TTL 标记；response 命中桥 code 或 confirmed 后 15 秒窗口且桥就绪时整包替换 `{user,ext_info}`，user.id 为 16 位纯数字、login_type:1、login_channel:"netease"、昵称字段与 client_data base64、实名/绑定状态字段齐全；强制 200、剥 hop 头与 x-uni-encryption。记住扫码时 ext_info 写 is_remember。
-- users/* 其余接口：request 本地应答（路径/query/体含桥 uid/token）；realname|aas|anti 路径应答实名结构。
+- users/* 其余接口：request 本地应答（路径/query/体含桥 uid/token）；realname|aas|anti 路径应答实名结构。桥接身份为固定值（对齐原版 BRIDGE_UID/BRIDGE_TOKEN，1.9.0-r2 起；此前随机生成存本地状态，重导入/换平台后游戏本地旧身份不被识别、重开自动鉴权失败、首个 uni_sauth 不发出，须手动点二维码才注入——见 25.4）。旧随机身份迁移保留 bridgeIdentityLegacy 继续识别，旧 token 前缀 sky-bridge- 亦可识别；users/* 游戏 id 按请求 jf_game_id/game_id 解析。
 - MPay response 只回 body 或剥 content-length/encoding 等 hop 头，避免长度过期截断。
 
 ### 12.3 uni_sauth 回填事实
@@ -928,3 +928,39 @@ select 原子启用（activeMode + selected），启用行与按钮
 不动登录核心、华为已通 uni_sauth/prepare 路径与渠道
 矩阵。待真机验证：四平台面板两栏显示、切游戏、窄屏
 文字不溢出、点瓷砖/账号行不生效与点启用生效。
+
+### 25.4 打开游戏自动秒登修复（1.9.0-r2）
+
+塑原话：「原版的秒登打开游戏就自动登录了，我们的这个为什么
+还要选择二维码之后才提示注入（xxx）渠道」「我说的是打开
+游戏后的」。诊断（对照原版 v2.1.6 提交 893d785 逐项核）：
+login_methods/config/create_login/query/exchange/uni_sauth
+判定（activeMode/selected 读取、login_channel、gameid、
+签名、prepare 时机、plan 队列）与原版等价，已启用时首个
+uni_sauth 本就会直接改写注入；差异只在桥接身份——原版
+BRIDGE_UID/BRIDGE_TOKEN 为固定常量，自研版 r1 及以前随机
+生成并存本地状态。游戏把桥接身份存本地、重开先走 MPay
+users/* 自动鉴权、成功后才发 uni_sauth；删规则重导入
+（ProxyPin 纯内嵌更新必须）、换平台或从原版切过来时，
+游戏本地旧身份与脚本当前身份对不上，users/* 不被识别
+透传到真实服务器失败，游戏停登录页、首个 uni_sauth
+根本不发出，只能点二维码走 create_login 重新下发身份
+后才提示注入渠道。另 users/* 此前按面板 activeGame
+取桥昵称/模式，面板停其他游戏会串游戏（原版按请求
+jf_game_id 解析）。
+
+修复（小改不升版，构建标识 1.9.0-r2，查询串
+`?v=1.9.0-r2`，ProxyPin 纯内嵌重新生成无 remoteUrl）：
+桥接身份改固定值对齐原版；旧随机身份迁移到
+bridgeIdentityLegacy 继续识别、旧 token 前缀
+sky-bridge- 亦识别，已存旧身份的游戏重开也能自动
+鉴权；users/* 按 jf_game_id/game_id 解析游戏；
+uni_sauth 改写诊断加 uniSauthVia（auto_first 打开游戏
+自动注入 / qr_bridge 扫码桥注入）供真机自检确认。
+「启用」语义不变：点瓷砖/账号行只查看，点启用写
+activeMode+selected，秒登路径按游戏读 activeMode。
+华为已通路径回归保护：签名保留原始时间戳、
+session-first 存储、单条宽正则、prepare 机制不回退。
+待真机验证：启用账号后杀游戏重开直接秒登、自检
+diag 显示 users_request 桥命中与 uni_sauth
+「打开游戏自动注入」；未真机实测前不声称已修复。

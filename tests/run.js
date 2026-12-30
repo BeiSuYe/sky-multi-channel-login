@@ -382,7 +382,7 @@ function m233SeedStore(extra) {
     {
       const panelJs = html.match(/<script>([\s\S]*)<\/script>/)[1];
       const server = {
-        version: "1.9.0", build: "1.9.0-r1", platform: "stash",
+        version: "1.9.0", build: "1.9.0-r2", platform: "stash",
         activeGame: "ma75", activeMode: "ios",
         game: { id: "ma75", name: "光·遇", appScheme: "scheme-ma75" },
         games: [{ id: "ma75", name: "光·遇" }, { id: "g66", name: "明日之后" }],
@@ -1530,6 +1530,82 @@ function m233SeedStore(extra) {
         JSON.stringify({ uid: bridgeIdentity.uid })) });
     check("users 本地应答排除 exchange_token", !exch.result.response);
   }
+  // r2 打开游戏自动秒登：固定桥接身份跨重导入/换平台识别 +
+  // 已启用时首个 uni_sauth（无二维码请求在前）即注入
+  {
+    // 状态里没有桥接身份（删规则重导入/换平台/从原版切来），
+    // 游戏本地存的固定身份 users/* 自动鉴权仍被识别
+    const fresh = await runScenario({ store: bridgeStore(),
+      request: mpayReq("/mpay/api/users/9900112233445566/info?jf_game_id=ma75") });
+    const freshPayload = JSON.parse(fresh.result.response.body);
+    check("r2 固定桥接身份无状态也识别自动鉴权",
+      fresh.result.response.status === 200 &&
+      freshPayload.user.id === "9900112233445566" &&
+      freshPayload.user.nickname === "华为昵称" &&
+      JSON.parse(fresh.store.sky_multi_channel_login_diag).bridgeUserHit === true);
+    // 旧随机身份（r1 及以前下发、游戏本地已存）继续识别并迁移
+    const legacy = { uid: "1234567890123456", token: "sky-bridge-abcdef" };
+    const legacyHit = await runScenario({
+      store: bridgeStore({ bridgeIdentity: legacy }),
+      request: mpayReq("/mpay/api/users/" + legacy.uid + "/info?jf_game_id=ma75") });
+    const legacyState = stateOf(legacyHit.store);
+    check("r2 旧随机桥接身份识别并迁移到固定身份",
+      legacyHit.result.response.status === 200 &&
+      JSON.parse(legacyHit.result.response.body).user.id === "9900112233445566" &&
+      legacyState.bridgeIdentity.uid === "9900112233445566" &&
+      legacyState.bridgeIdentityLegacy.uid === legacy.uid);
+    // 状态已丢失但游戏请求体带旧 token 前缀，仍识别
+    const prefixHit = await runScenario({ store: bridgeStore(),
+      request: mpayReq("/mpay/api/users/info?jf_game_id=ma75",
+        JSON.stringify({ token: "sky-bridge-0123456789abcdef" })) });
+    check("r2 旧桥 token 前缀识别自动鉴权",
+      prefixHit.result.response.status === 200 &&
+      JSON.parse(prefixHit.result.response.body).user.id === "9900112233445566");
+    // users 按请求 jf_game_id 解析游戏，不串面板当前游戏
+    const crossGame = await runScenario({
+      store: bridgeStore({ activeGame: "g66" }),
+      request: mpayReq("/mpay/api/users/9900112233445566/info?jf_game_id=ma75") });
+    check("r2 users 按 jf_game_id 解析不串游戏",
+      JSON.parse(crossGame.result.response.body).user.nickname === "华为昵称" &&
+      JSON.parse(crossGame.store.sky_multi_channel_login_diag).gameId === "ma75");
+    // 首个 uni_sauth 自动注入：已启用华为、无 pendingBridgeQr、
+    // 无任何二维码请求在前，打开游戏的自动鉴权请求直接改写
+    const auto = await runScenario({ store: bridgeStore(),
+      request: uniSauthRequest(Object.assign({}, baseBody, {
+        sdkuid: "9900112233445566", sessionid: "bridge-session" })) });
+    const autoBody = JSON.parse(auto.result.body || "{}");
+    const autoDiag = JSON.parse(auto.store.sky_multi_channel_login_diag);
+    check("r2 已启用首个 uni_sauth 无二维码在前即自动注入",
+      autoBody.login_channel === "huawei" && autoBody.platform === "ad" &&
+      autoBody.sdkuid === "player-1" &&
+      autoDiag.uniSauthResult === "rewritten" &&
+      autoDiag.uniSauthVia === "auto_first" &&
+      autoDiag.uniSauthMode === "huawei");
+    // 未启用（iOS 官服）首个 uni_sauth 不误注入渠道
+    const iosFirst = await runScenario({
+      store: seedState({ activeMode: "ios",
+        accounts: { huawei: [{ id: "huawei:user-1", uid: "user-1",
+          nick: "华为昵称", cred: { serviceToken: "st-12345678901234567890" },
+          updatedAt: 1 }] },
+        selected: { huawei: "huawei:user-1" } }),
+      request: uniSauthRequest(baseBody) });
+    check("r2 未启用官服首个 uni_sauth 不误注入",
+      !iosFirst.result.body &&
+      JSON.parse(iosFirst.store.sky_multi_channel_login_diag)
+        .uniSauthResult === "passthrough");
+    // 多游戏隔离：只有 g66 启用华为、ma75 为 iOS 时，ma75 首个
+    // uni_sauth 不被 g66 的启用状态误注入
+    const isolated = await runScenario({
+      store: seedState({ activeMode: "ios", activeGame: "g66",
+        games: { g66: { activeMode: "huawei",
+          accounts: { huawei: [{ id: "huawei:user-1", uid: "user-1",
+            nick: "华为昵称",
+            cred: { serviceToken: "st-12345678901234567890" },
+            updatedAt: 1 }] },
+          selected: { huawei: "huawei:user-1" } } } }),
+      request: uniSauthRequest(baseBody) });
+    check("r2 多游戏启用状态隔离不串注入", !isolated.result.body);
+  }
   // statusPayload 下发 lastMpayDiag
   {
     const diagStore = bridgeStore();
@@ -1924,9 +2000,9 @@ function m233SeedStore(extra) {
       matches.length === 15 &&
       names.filter(n => n === "sky-multi-channel-login").length >= 15 &&
       !/^\s{6}script:/m.test(ov));
-    check("覆写版本 1.9.0、同域脚本地址带 ?v=1.9.0-r1 防缓存、interval 3600 与面板 query 入口",
+    check("覆写版本 1.9.0、同域脚本地址带 ?v=1.9.0-r2 防缓存、interval 3600 与面板 query 入口",
       ov.includes("version: 1.9.0") &&
-      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.9.0-r1") &&
+      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.9.0-r2") &&
       !ov.includes("raw.githubusercontent") &&
       ov.includes("interval: 3600") && !ov.includes("interval: 21600") &&
       !ov.includes("muse.ai") && ov.includes("(?:/?(?:\\?.*)?|/(?:api|kuaishou/callback)/.*)?$") &&
@@ -1958,18 +2034,18 @@ function m233SeedStore(extra) {
       !re.test("https://sky-multi-channel-login.com/") &&
       !re.test("https://sky-multi-channel-login.com/api/status") &&
       !re.test(base + "/sky-multi-channel-login.js") &&
-      !re.test(base + "/sky-multi-channel-login.js?v=1.9.0-r1") &&
+      !re.test(base + "/sky-multi-channel-login.js?v=1.9.0-r2") &&
       !re.test(base + "/sky-multi-channel-login.stoverride") &&
       !re.test(base + "/sky-multi-channel-login.plugin") &&
       !re.test(base + "/sky-multi-channel-login.sgmodule") &&
       !re.test(base + "/README.md") && !re.test(base + "/index.html"));
     // 脚本内判定双保险：旧规则误送静态文件进来也直接放行
     const dl = await runScenario({ request: {
-      url: base + "/sky-multi-channel-login.js?v=1.9.0-r1", method: "GET", headers: {} } });
+      url: base + "/sky-multi-channel-login.js?v=1.9.0-r2", method: "GET", headers: {} } });
     check("同域带 ?v= 脚本下载请求脚本内放行",
       Object.keys(dl.result).length === 0);
-    check("带 ?v=1.9.0-r1 脚本地址面板正则与 isPanelRequest 均不拦截",
-      !re.test(base + "/sky-multi-channel-login.js?v=1.9.0-r1") &&
+    check("带 ?v=1.9.0-r2 脚本地址面板正则与 isPanelRequest 均不拦截",
+      !re.test(base + "/sky-multi-channel-login.js?v=1.9.0-r2") &&
       Object.keys(dl.result).length === 0 &&
       SCRIPT.includes('var VERSION = "1.9.0"') &&
       !SCRIPT.includes("axing" + "817") && !SCRIPT.includes("AXING" + "817"));
@@ -2061,16 +2137,16 @@ function m233SeedStore(extra) {
     const ovMatches = [...ov2.matchAll(/- match: (.+)/g)].map(m => m[1].trim());
     const pluginRules = plugin.split("\n").filter(l => l.startsWith("http-"));
     const srRules = sgmod.split("\n").filter(l => l.startsWith("sky-"));
-    check("Loon 插件 15 条规则与覆写对应、script-path 全带 ?v=1.9.0-r1",
+    check("Loon 插件 15 条规则与覆写对应、script-path 全带 ?v=1.9.0-r2",
       pluginRules.length === 15 &&
       ovMatches.every(pat => plugin.includes(pat.replace(/\//g, "\\/"))) &&
       plugin.includes('argument="platform=loon"') &&
-      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.9\.0-r1/g) || []).length === 15 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
-    check("小火箭模块 15 条规则与覆写对应、script-path 全带 ?v=1.9.0-r1",
+      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.9\.0-r2/g) || []).length === 15 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
+    check("小火箭模块 15 条规则与覆写对应、script-path 全带 ?v=1.9.0-r2",
       srRules.length === 15 &&
       ovMatches.every(pat => sgmod.includes("pattern=" + pat + ",")) &&
       sgmod.includes("argument=platform=shadowrocket") &&
-      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.9\.0-r1/g) || []).length === 15 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
+      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.9\.0-r2/g) || []).length === 15 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
     const hosts11 = [
       "mgbsdk.matrix.netease.com", "beisuye.github.io",
       "mgb-g37.unisdk.netease.com",
@@ -2148,7 +2224,7 @@ function m233SeedStore(extra) {
     const statusPayload = JSON.parse(statusResp.body);
     check("ProxyPin 状态接口平台标识",
       statusPayload.ok && statusPayload.platform === "proxypin" &&
-      statusPayload.build === "1.9.0-r1");
+      statusPayload.build === "1.9.0-r2");
     const settingsReq = { method: "POST", host: "beisuye.github.io",
       path: "/sky-multi-channel-login/api/settings", queries: {},
       headers: { "Content-Type": "application/json" },
@@ -2200,9 +2276,9 @@ function m233SeedStore(extra) {
         "https://mgbsdk.matrix.netease.com/ma75/sdk/uni_sauth") &&
       !new RegExp(ppRule.url.replace(/\*/g, ".*")).test(
         "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js") &&
-      !("remoteUrl" in ppRule) && ppRule.name.includes("1.9.0-r1") &&
+      !("remoteUrl" in ppRule) && ppRule.name.includes("1.9.0-r2") &&
       ppRule.script === SCRIPT && ppRule.script.includes('var VERSION = "1.9.0"') &&
-      ppRule.script.includes('var BUILD = "1.9.0-r1"'));
+      ppRule.script.includes('var BUILD = "1.9.0-r2"'));
     const ppRe = new RegExp(ppRule.url.replace(/\*/g, ".*"));
     check("ProxyPin 单条宽正则目标覆盖全且非目标不匹配",
       ["https://beisuye.github.io/sky-multi-channel-login",
@@ -2739,9 +2815,9 @@ function m233SeedStore(extra) {
       vinfo.version === "1.9.0" && !!vinfo.summary &&
       Array.isArray(vinfo.changelog) && vinfo.changelog.length >= 5 &&
       SCRIPT.includes('var VERSION = "1.9.0"') &&
-      SCRIPT.includes('var BUILD = "1.9.0-r1"') &&
-      readme.includes("当前版本 **1.9.0**") && readme.includes("1.9.0-r1") &&
-      spec.includes("1.9.0-r1") &&
+      SCRIPT.includes('var BUILD = "1.9.0-r2"') &&
+      readme.includes("当前版本 **1.9.0**") && readme.includes("1.9.0-r2") &&
+      spec.includes("1.9.0-r2") &&
       readme.includes("同步原版 Naptila/netease-android v2.1.3") &&
       spec.includes("同步原版 v2.1.3（1.7.0）") &&
       spec.includes("893d785"));

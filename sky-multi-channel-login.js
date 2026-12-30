@@ -15,7 +15,7 @@
 "use strict";
 
 var VERSION = "1.9.0";
-var BUILD = "1.9.0-r1"; // 小修构建标识，面板自检显示，确认是否拉到新脚本
+var BUILD = "1.9.0-r2"; // 小修构建标识，面板自检显示，确认是否拉到新脚本
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
@@ -419,7 +419,8 @@ function defaultState() {
     diag: {},                    // channelId/mode -> {at, ok, stage, detail}
     lastRewrite: null,           // {at, mode, result, reason}
     pendingBridgeQr: null,       // {uuid, gameId, mode, createdAt, confirmedAt?}
-    bridgeIdentity: null,        // {uid: 16 位数字, token} 自研生成持久化复用
+    bridgeIdentity: null,        // {uid, token} 固定桥接身份（对齐原版，见 BRIDGE_UID）
+    bridgeIdentityLegacy: null,  // r1 及以前随机桥接身份，迁移后保留识别
     bridgeExchangeMark: null,    // {at, plain} exchange 请求侧 15 秒标记
     lastMpayDiag: null,          // MPay/uni_sauth 各阶段诊断
     lastQrChannel: null,         // 真扫码 exchange 捕获 {gameId,channel,createdAt}
@@ -1014,18 +1015,49 @@ function bridgeNick(state, gameId) {
   }
   return "渠道服账号";
 }
-/* 桥接身份自研生成并持久化复用：16 位纯数字 uid + 固定 token。 */
+/* 桥接身份固定值（对齐原版 v2.1.6 BRIDGE_UID/BRIDGE_TOKEN）：
+   游戏会把桥接身份存进本地、重开时先走 MPay users/* 自动鉴权再发
+   uni_sauth。r1 及以前自研版用随机生成并存本地状态的身份：删规则
+   重导入（ProxyPin 纯内嵌每次更新必须）、换平台或从原版切过来时，
+   游戏本地存的旧身份与脚本当前身份对不上，users/* 自动鉴权不被
+   识别而透传到真实服务器失败，游戏停在登录页、首个 uni_sauth
+   根本不发出，只能手动点二维码走 create_login 重新下发身份后才
+   提示注入渠道。固定身份跨重导入/换平台/原版互切都稳定识别，
+   打开游戏即自动鉴权 -> 首个 uni_sauth 直接注入秒登。
+   旧随机身份迁移时保留到 bridgeIdentityLegacy 继续识别，
+   已存旧身份的游戏重开也能自动鉴权（见 handleMpayUsersRequest）。 */
+var BRIDGE_UID = "9900112233445566";
+var BRIDGE_TOKEN = "netease_qr_bridge_token";
 function ensureBridgeIdentity(state) {
   const cur = state.bridgeIdentity;
-  if (isPlainObject(cur) && /^\d{16}$/.test(String(cur.uid || "")) &&
-      typeof cur.token === "string" && cur.token) {
-    return { uid: String(cur.uid), token: cur.token };
+  if (isPlainObject(cur) && String(cur.uid || "") &&
+      typeof cur.token === "string" && cur.token &&
+      !(String(cur.uid) === BRIDGE_UID && cur.token === BRIDGE_TOKEN) &&
+      !isPlainObject(state.bridgeIdentityLegacy)) {
+    state.bridgeIdentityLegacy = { uid: String(cur.uid), token: cur.token };
   }
-  let uid = String(1 + Math.floor(Math.random() * 9));
-  for (let i = 0; i < 15; i++) uid += String(Math.floor(Math.random() * 10));
-  const identity = { uid: uid, token: "sky-bridge-" + randHex(32) };
+  const identity = { uid: BRIDGE_UID, token: BRIDGE_TOKEN };
   state.bridgeIdentity = identity;
   return identity;
+}
+/* 请求是否携带桥接身份（固定身份 / 旧随机身份 / 旧 token 前缀）。
+   旧 token 形如 sky-bridge-<hex>，状态已丢失时靠前缀仍可识别。 */
+function bridgeIdentityHit(state, pathQuery, bodyText) {
+  const hay = String(pathQuery || "") + "\n" + String(bodyText || "");
+  if (hay.indexOf(BRIDGE_UID) >= 0 || hay.indexOf(BRIDGE_TOKEN) >= 0) {
+    return true;
+  }
+  const legacy = isPlainObject(state.bridgeIdentityLegacy)
+    ? state.bridgeIdentityLegacy
+    : (isPlainObject(state.bridgeIdentity) &&
+       String(state.bridgeIdentity.uid || "") !== BRIDGE_UID
+       ? state.bridgeIdentity : null);
+  if (legacy && legacy.uid && hay.indexOf(String(legacy.uid)) >= 0) return true;
+  if (legacy && legacy.token && hay.indexOf(String(legacy.token)) >= 0) {
+    return true;
+  }
+  if (String(bodyText || "").indexOf("sky-bridge-") >= 0) return true;
+  return false;
 }
 function buildBridgeUser(state, gameId) {
   const identity = ensureBridgeIdentity(state);
@@ -1160,8 +1192,13 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
     if (planExtra) for (const k in planExtra) plan[k] = planExtra[k];
     savePlan(plan);
     state.lastRewrite = { at: nowMs(), mode: mode, result: "rewritten", reason: "" };
+    const pendQr = isPlainObject(state.pendingBridgeQr)
+      ? state.pendingBridgeQr : null;
     recordMpayDiag(state, { uniSauthResult: "rewritten", uniSauthMode: mode,
-      uniSauthReason: "" });
+      uniSauthReason: "",
+      uniSauthVia: pendQr && Number(pendQr.confirmedAt || 0) > 0 &&
+        nowMs() - Number(pendQr.confirmedAt) <= 30000
+        ? "qr_bridge" : "auto_first" });
     saveState(state);
     $done({ url: req.url, method: method, headers: headers, body: newBody });
   };
@@ -1987,21 +2024,28 @@ function handleMpayExchangeResponse(req, resp, urlInfo) {
   $done({ status: 200, headers: headers, body: JSON.stringify(payload) });
 }
 
-/* users/* 其余接口：请求侧本地应答桥接用户（exchange_token 已在分发层排除）。 */
+/* users/* 其余接口：请求侧本地应答桥接用户（exchange_token 已在分发层排除）。
+   游戏重开自动登录先走这里：请求携带游戏本地存的桥接身份
+   （固定身份/旧随机身份），本地应答后游戏才发首个 uni_sauth，
+   uni_sauth 阶段按已启用渠道直接注入秒登，无需先点二维码。
+   游戏 id 按请求 jf_game_id/game_id 解析（对齐原版），不依赖面板
+   当前游戏，避免面板停在其他游戏时桥昵称/模式串游戏。 */
 function handleMpayUsersRequest(req, urlInfo) {
   const state = loadState();
-  const identity = isPlainObject(state.bridgeIdentity) ? state.bridgeIdentity : null;
-  let hit = false;
-  if (identity && identity.uid && identity.token) {
-    const pathQuery = urlInfo.path + "?" + (urlInfo.query || "");
-    if (pathQuery.indexOf(String(identity.uid)) >= 0 ||
-        String(req.body || "").indexOf(String(identity.uid)) >= 0 ||
-        String(req.body || "").indexOf(String(identity.token)) >= 0) hit = true;
-  }
-  recordMpayDiag(state, { stage: "users_request", gameId: mpayGameId(urlInfo) || state.activeGame,
-    bridgeUserHit: hit });
+  const pathQuery = urlInfo.path + "?" + (urlInfo.query || "");
+  const hit = bridgeIdentityHit(state, pathQuery, req.body || "");
+  const reqGameId = mpayGameId(urlInfo);
+  const pending = isPlainObject(state.pendingBridgeQr)
+    ? state.pendingBridgeQr : null;
+  const gid = (reqGameId && GAMES[reqGameId]) ? reqGameId
+    : ((pending && GAMES[pending.gameId]) ? pending.gameId
+      : resolveGameId(state.activeGame));
+  recordMpayDiag(state, { stage: "users_request", gameId: gid,
+    bridgeUserHit: hit,
+    bridgeReady: bridgeReady(state, gid) });
   if (!hit) { saveState(state); $done({}); return; }
-  const bridge = buildBridgeUser(state, state.activeGame);
+  ensureBridgeIdentity(state);
+  const bridge = buildBridgeUser(state, gid);
   let payload;
   if (/realname|aas|anti/i.test(urlInfo.path)) {
     payload = { code: 0, status: 2, realname_status: 2, need_aas: 0,
@@ -9855,7 +9899,7 @@ function renderPanelHtml() {
 'lines.push("exchange "+(md.exchangeVia||"-")+" · uni_sauth 签名 "+(md.uniSauthSign||"-")+',
 '(md.uniSauthBackfill?" · 回填 "+md.uniSauthBackfill:""));',
 'if(md.reason)lines.push("未确认原因："+md.reason);',
-'if(md.uniSauthResult)lines.push("uni_sauth "+md.uniSauthResult+" · 模式 "+(md.uniSauthMode||"-")+(md.uniSauthReason?" · "+md.uniSauthReason:"")+(md.uniSauthTsAgeSec!=null?" · 时间戳年龄 "+md.uniSauthTsAgeSec+"s":"")+(md.uniSauthCount?" · 第"+md.uniSauthCount+"次":"")+(md.uniSauthPrepareMs!=null?" · prepare "+md.uniSauthPrepareMs+"ms/"+(md.uniSauthPrepareAttempts||1)+"次尝试":"")+(md.warmupStage?" · 预热 "+md.warmupStage:""));',
+'if(md.uniSauthResult)lines.push("uni_sauth "+md.uniSauthResult+" · 模式 "+(md.uniSauthMode||"-")+(md.uniSauthReason?" · "+md.uniSauthReason:"")+(md.uniSauthVia?" · "+(md.uniSauthVia==="auto_first"?"打开游戏自动注入":"扫码桥注入"):"")+(md.uniSauthTsAgeSec!=null?" · 时间戳年龄 "+md.uniSauthTsAgeSec+"s":"")+(md.uniSauthCount?" · 第"+md.uniSauthCount+"次":"")+(md.uniSauthPrepareMs!=null?" · prepare "+md.uniSauthPrepareMs+"ms/"+(md.uniSauthPrepareAttempts||1)+"次尝试":"")+(md.warmupStage?" · 预热 "+md.warmupStage:""));',
 'if(md.ppStore||md.ppAdapterError||md.ppCoreError||md.ppCoreTimeout)lines.push("ProxyPin 存储 "+(md.ppStore||"-")+(md.ppStoreError?" ("+md.ppStoreError+")":"")+(md.ppStoreFlushError?" · 落盘失败 "+md.ppStoreFlushError:"")+(md.ppAdapterError?" · 适配层异常 "+md.ppAdapterError:"")+(md.ppCoreError?" · 核心异常 "+md.ppCoreError:"")+(md.ppCoreTimeout?" · 核心超时 "+md.ppCoreTimeout:""))}',
 '$("diag").textContent=lines.join("\\n");',
 'bind()}',
