@@ -1,13 +1,13 @@
 # Sky Multi-Channel Login 机制拆解与架构规格
 
-> 光遇全渠道登入器（自研净室重写版）规格书
-> 当前发布版本：1.8.0（以仓库根目录 `version.json` 为准；脚本 `VERSION`、三平台规则文件版本与脚本 URL 查询串、README 版本行与更新记录须同值。版本号只在大改动时升级，小修改不升版；本文档修订本身不升版本号）
+> 网易多游戏多渠道登入器（自研净室重写版）规格书
+> 当前发布版本：1.9.0（以仓库根目录 `version.json` 为准；脚本 `VERSION`、三平台规则文件版本与脚本 URL 查询串、README 版本行与更新记录须同值。版本号只在大改动时升级，小修改不升版；本文档修订本身不升版本号）
 > 形态：Stash（.stoverride）/ Loon（.plugin）/ Shadowrocket（.sgmodule）/ ProxyPin（.proxypin.json）四平台共用同一份脚本 `sky-multi-channel-login.js`，核心登录逻辑不分叉，平台差异收敛在脚本适配层；控制台唯一入口 https://beisuye.github.io/sky-multi-channel-login/ ；不越狱、不改 IPA、不重签名。
 > 托管：公开仓库 `BeiSuYe/sky-multi-channel-login` 与 GitHub Pages 同域托管面板 `index.html`、脚本、三平台规则文件与 `version.json`；私有备份仓库同步备份，不作为对外分发入口。用户导入一次后经订阅刷新自动拉取脚本更新，面板「检查更新」为手动触发（见 3.3、8.3、20.6）。
 
 ## 0. 文档定位与净室原则
 
-- 本项目只做一款游戏《光·遇》（网易 gameid `ma75`）的全渠道登录，不做其他游戏。
+- 本项目做六款网易游戏的全渠道登录：光·遇 `ma75`、明日之后 `g66`、第五人格 `h55`、阴阳师 `g37`、蛋仔派对 `u5`、实况足球 `ma78`（1.9.0 起；此前只做光遇）。各游戏渠道只挂对应游戏，光遇无 OPPO/快手。
 - 实现方式为**净室重写**：只学习既有方案（Naptila/netease-android，GPL-3.0）所揭示的机制与接口协议事实（域名、路径、字段名、参数值、流程顺序），代码、文案、界面结构全部自行编写，不复制其代码片段与配置对象。
 - 本文档记录的是协议事实与自研架构设计，是后续开发的规格依据。凡未在真机上验证过的细节，一律标注「待真机验证」，不得当作已确认事实对外宣称。
 - 渠道标识参数（app_id、包名、game_key 等）是各渠道 SDK 的公开协议参数，属于事实信息，记录在第 6 节各渠道小节中。
@@ -830,3 +830,76 @@ diff 已审：仅扫码状态、面板轮询与版本字符串，无新增外发
 - 原版其余文件为四端版本号/规则字符串同步；自研查询串改
   `?v=1.8.0-r9`、构建标识 1.8.0-r9，版本号仍 1.8.0。
   ProxyPin 华为已通的 uni_sauth/prepare 路径未改动。
+
+
+## 25. 多游戏面板改造（1.9.0）
+
+上游监控水位更新：Naptila/netease-android v2.1.6，提交
+`893d785ec3fe787f1d28715d50fe0bb15baa4fc3`（docs 同步
+v2.1.3–v2.1.6 changelog；功能提交为 `d07a351`）。塑原话：
+「我们的面板做的做成和原版一样，但是配色用我们的，缺少的
+游戏也加上」。机制对齐原版、用自研代码实现，不整段复制，
+保留 GPL-3.0 与致谢。
+
+### 25.1 游戏/渠道矩阵（原版配置事实）
+
+| 游戏 | 渠道（另含官服iOS/官服安卓） |
+| --- | --- |
+| 光·遇 ma75 | 4399、B站、华为、荣耀、vivo、应用宝、九游、233乐园（无 OPPO/快手） |
+| 明日之后 g66 | 4399、华为、荣耀、vivo、OPPO、应用宝 |
+| 第五人格 h55 | 4399、B站、华为、荣耀、vivo、OPPO、应用宝、九游 |
+| 阴阳师 g37 | 4399、B站、华为、荣耀、vivo、OPPO、应用宝 |
+| 蛋仔派对 u5 | 4399、华为、荣耀、vivo、OPPO、应用宝、快手、233乐园 |
+| 实况足球 ma78 | 华为、荣耀、vivo、九游 |
+
+特殊开关：ma75 `disable_select_platform`；h55/u5/ma78
+`inject_platform_prop`（渠道模式回填 PLATFORM=ad，iOS 模式
+ios_reset 回填 PLATFORM=ios）；g37 `use_simulator_bridge`
+（官服安卓/渠道模式模拟器 SAUTH_STR 与
+LOGIN_CHANNEL=netease_simulator 等回填）；g37/ma78
+`qr_code_params`（cv=a5.21.0 等覆盖 create_login query）；
+g37 华为 `extra_sdk_info`、ma78 华为 `openid_auth`
+（extra_data 形态照原版，含其拼写 `transtition_version`）。
+其他未配置 MPay 游戏：通用强制原生扫码入口
+（login_methods/config/create_login cv 覆盖对所有游戏生效，
+桥秒登仅配置游戏）。
+
+### 25.2 架构与隔离
+
+- `GAMES[gameId]` 配置表：name/signKey/appScheme/特殊开关/
+  per-channel 参数（package_name、sdk_version、app_id/cp_id
+  等协议事实）；现有渠道适配器经 `_caCfg`/`chB_cfg` 按游戏
+  取参，默认值即光遇参数。
+- 状态：`activeGame` + `games[gid]={activeMode,accounts,
+  selected}`；ma75 沿用顶层 activeMode/accounts/selected
+  存量兼容。diag/pendingLogin/pendingCapture 用 scopedKey
+  隔离，plan/预热缓存按游戏分键，合并式保存含 games 与
+  pendingCapture 子键合并防并发覆盖。
+- 面板：顶部六游戏 tabs（横向滚动，当前游戏 pill 带模式
+  badge），其下官服双格、当前生效、记住扫码、打开游戏
+  （label/scheme 按当前游戏）、渠道瓷砖（按矩阵过滤）、
+  账号区、自检诊断、ProxyPin 提示卡、检查更新；配色
+  黑绿不变。面板 API 带 game 参数，跨游戏渠道/模式拒绝。
+- 新增渠道：OPPO（heytap 扫码信封 V1 + 网页注入桥 +
+  bridge 本地应答 + 小号切换，tested:false）；快手
+  （OAuth authorize/grant/redirect 捕获改写到面板回调
+  `/kuaishou/callback/<gid>` 换 token，refresh 续期，
+  tested:false）。
+- 规则：四平台 15 条、MITM 11 域名（新增 muc/safe/id/
+  titan.heytap.com、open.kuaishou.com）；三平台脚本
+  `?v=1.9.0`；ProxyPin 纯内嵌脚本、去 remoteUrl，单条
+  宽正则（无逗号）扩展 heytap/快手/面板回调，更新须删
+  旧规则重导入。
+- 保留差异（与原版）：应用宝微信/QQ 合并单渠道双瓷砖
+  entry；面板 github.io 入口；ProxyPin 本地应答暂存与
+  目标判定第二道防线；预热缓存退回；plan FIFO；4399/
+  vivo 回调游戏以面板 activeGame 为准。
+- 华为已通路径：ProxyPin 华为 uni_sauth/prepare 秒登
+  核心逻辑未改，仅参数来源改 GAMES 配置（ma75 值与原
+  常量一致）、ctx 带 gameId、diag/plan/预热按游戏隔离；
+  签名保留原始时间戳、单条宽正则、session-first 存储
+  等 r8/r9 机制不回退。
+- 待真机验证：六游戏各渠道登录、OPPO 扫码/网页/小号、
+  快手授权链、g37 模拟器桥、ma78 华为 openid、
+  h55/u5/ma78 PLATFORM 回填、ProxyPin 纯内嵌重导入、
+  光遇华为秒登回归；另 r9 华为/荣耀扫码重验仍待完成。

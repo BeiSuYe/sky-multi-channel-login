@@ -1,11 +1,11 @@
 name: Sky Multi-Channel Login
-desc: 光·遇全渠道登入器（自研版）：iOS 官服 / 安卓官服 / 华为 / 荣耀 / vivo / B站 / 4399 / 九游 / 233乐园 / 应用宝。控制台入口 https://beisuye.github.io/sky-multi-channel-login/（唯一入口，需 Stash 开启）。OPPO/快手不在自研渠道范围内，故无对应规则与 MITM 域名（有意排除，不扩大拦截面）
-version: 1.8.0
+desc: 网易多游戏多渠道登入器（自研版 1.9.0）：光·遇/明日之后/第五人格/阴阳师/蛋仔派对/实况足球，iOS官服/安卓官服/华为/荣耀/vivo/OPPO/B站/4399/九游/快手/233乐园/应用宝（各游戏渠道矩阵不同）。控制台 https://beisuye.github.io/sky-multi-channel-login/（唯一入口，需代理开启）。四平台只启用一个，账号凭证各平台独立不互通
+version: 1.9.0
 openUrl: https://beisuye.github.io/sky-multi-channel-login/
 
 script-providers:
   sky-multi-channel-login:
-    url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r9
+    url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.9.0
     interval: 3600
 
 http:
@@ -16,6 +16,11 @@ http:
     - service.mkey.163.com
     - m.4399api.com
     - joint.vivo.com.cn
+    - muc.heytap.com
+    - safe.heytap.com
+    - id.heytap.com
+    - titan.heytap.com
+    - open.kuaishou.com
   force-http-engine:
     - mgbsdk.matrix.netease.com
     - beisuye.github.io
@@ -23,79 +28,97 @@ http:
     - service.mkey.163.com
     - m.4399api.com
     - joint.vivo.com.cn
+    - muc.heytap.com
+    - safe.heytap.com
+    - id.heytap.com
+    - titan.heytap.com
+    - open.kuaishou.com
   script:
-    # 控制台面板与 API（唯一入口 github.io）
-    - match: ^https://beisuye\.github\.io/sky-multi-channel-login(?:/?(?:\?.*)?|/api/.*)?$
+    - match: ^https://beisuye\.github\.io/sky-multi-channel-login(?:/?(?:\?.*)?|/(?:api|kuaishou/callback)/.*)?$
       name: sky-multi-channel-login
       type: request
       require-body: true
       timeout: 20
       max-size: 16777216
-    # uni_sauth 鉴权改写（request，脚本内校验 gameid=ma75）
     - match: ^https://(mgbsdk\.matrix\.netease\.com|mgb-[a-z0-9_]+\.unisdk\.netease\.com)/[a-z0-9_]+/sdk/uni_sauth
       name: sky-multi-channel-login
       type: request
       require-body: true
       timeout: 20
       max-size: 16777216
-    # uni_sauth 登录态回填（response）
     - match: ^https://(mgbsdk\.matrix\.netease\.com|mgb-[a-z0-9_]+\.unisdk\.netease\.com)/[a-z0-9_]+/sdk/uni_sauth
       name: sky-multi-channel-login
       type: response
       require-body: true
       timeout: 20
       max-size: 16777216
-    # MPay 登录方式/配置（注入扫码入口与开关）
     - match: ^https://service\.mkey\.163\.com/mpay/games/[^/]+/(login_methods|config)
       name: sky-multi-channel-login
       type: response
       require-body: true
       timeout: 20
       max-size: 16777216
-    # MPay 创建二维码（request 改 cv）
     - match: ^https://service\.mkey\.163\.com/mpay/api/qrcode/create_login
       name: sky-multi-channel-login
       type: request
       require-body: false
       timeout: 20
       max-size: 16777216
-    # MPay 创建二维码/状态查询（response 武装与伪造确认）
     - match: ^https://service\.mkey\.163\.com/mpay/api/qrcode/(create_login|query)
       name: sky-multi-channel-login
       type: response
       require-body: true
       timeout: 20
       max-size: 16777216
-    # MPay 扫码换 token（request 记录桥 code）
     - match: ^https://service\.mkey\.163\.com/mpay/api/users/login/qrcode/exchange_token
       name: sky-multi-channel-login
       type: request
       require-body: true
       timeout: 20
       max-size: 16777216
-    # MPay 扫码换 token（response 下发桥接账号）
     - match: ^https://service\.mkey\.163\.com/mpay/api/users/login/qrcode/exchange_token
       name: sky-multi-channel-login
       type: response
       require-body: true
       timeout: 20
       max-size: 16777216
-    # MPay 用户接口（request 本地应答，排除 exchange_token）
     - match: ^https://service\.mkey\.163\.com/mpay/api/users/(?!login/qrcode/exchange_token(?:[?]|$))
       name: sky-multi-channel-login
       type: request
       require-body: true
       timeout: 20
       max-size: 16777216
-    # 4399 OAuth 回调捕获
     - match: ^https://m\.4399api\.com/openapi/oauth-callback\.html
       name: sky-multi-channel-login
       type: response
       require-body: true
       timeout: 20
       max-size: 16777216
-    # vivo 小号登录回调捕获
     - match: ^https://joint\.vivo\.com\.cn/game-subaccount-login
+      name: sky-multi-channel-login
+      type: response
+      require-body: true
+      timeout: 20
+      max-size: 16777216
+    - match: ^https://muc\.heytap\.com/__oppo_bridge/
+      name: sky-multi-channel-login
+      type: request
+      require-body: true
+      timeout: 20
+      max-size: 16777216
+    - match: ^https://(?:muc|safe|id|titan)\.heytap\.com/(?!__oppo_bridge/)(?!.*\.(?:js|css|png|jpg|jpeg|gif|webp|svg|ico|woff2?|ttf|eot|map|json|mp4|webm)(?:\?|$))
+      name: sky-multi-channel-login
+      type: request
+      require-body: false
+      timeout: 20
+      max-size: 16777216
+    - match: ^https://(?:muc|safe|id|titan)\.heytap\.com/(?!__oppo_bridge/)(?!.*\.(?:js|css|png|jpg|jpeg|gif|webp|svg|ico|woff2?|ttf|eot|map|json|mp4|webm)(?:\?|$))
+      name: sky-multi-channel-login
+      type: response
+      require-body: true
+      timeout: 20
+      max-size: 16777216
+    - match: ^https://open\.kuaishou\.com/oauth2/(?:authorize|web/api/(?:grant|redirect))
       name: sky-multi-channel-login
       type: response
       require-body: true

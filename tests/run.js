@@ -240,12 +240,13 @@ function m233SeedStore(extra) {
       html.indexOf("通用扫码登录免重复扫码") >= 0 &&
       html.indexOf("自检诊断") >= 0 &&
       html.indexOf("data-seg") < 0 && html.indexOf('class="seg"') < 0);
-    check("官服切换格与游戏药丸", html.indexOf("官服 iOS") >= 0 &&
+    check("官服切换格与六游戏 tabs", html.indexOf("官服 iOS") >= 0 &&
       html.indexOf("官服安卓") >= 0 &&
       html.indexOf('data-official="ios"') >= 0 &&
       html.indexOf('data-official="official"') >= 0 &&
-      html.indexOf('class="gamepill"') >= 0 &&
-      html.indexOf("明日之后") < 0 && html.indexOf("第五人格") < 0);
+      html.indexOf('id="gameTabs"') >= 0 &&
+      html.indexOf('class=\\"gamepill') >= 0 &&
+      html.indexOf("data-game") >= 0);
     check("右上角 GitHub 指向公开仓库且无 Bilibili 链接",
       html.indexOf('href="https://github.com/BeiSuYe/sky-multi-channel-login"') >= 0 &&
       html.indexOf("sky-multi-channel-login-private") < 0 &&
@@ -292,10 +293,12 @@ function m233SeedStore(extra) {
     let qrOverThrew = false;
     try { qrSandbox.qrSvg("a".repeat(459), 220); } catch (e) { qrOverThrew = true; }
     check("二维码超 458 字节明确抛错", qrOverThrew);
-    check("打开游戏按钮与 scheme", html.indexOf("启动 光·遇") >= 0 &&
+    check("打开游戏按钮与 scheme（按当前游戏动态）",
+      html.indexOf('id="launchLabel"') >= 0 &&
       html.indexOf("打开游戏") >= 0 &&
+      html.indexOf('id="openApp"') >= 0 &&
       html.indexOf('href="com.netease.mpay.2jfepsztqu7vc0fg://"') >= 0 &&
-      html.indexOf('APP_SCHEME+"://') >= 0);
+      html.indexOf('state.game.appScheme+"://"') >= 0);
     check("二维码关闭按钮与原文折叠兜底", html.indexOf('id="qrClose"') >= 0 &&
       html.indexOf('id="qrfold"') >= 0 &&
       html.indexOf("二维码生成失败，请用下方网页登录") >= 0 &&
@@ -1249,7 +1252,7 @@ function m233SeedStore(extra) {
     const r3 = await runScenario({
       store: bridgeStore(),
       request: mpayReq("/mpay/api/qrcode/create_login?jf_game_id=xxx-abc123&cv=c1.0") });
-    check("create_login 非 ma75 透传", !r3.result.url);
+    check("create_login 未配置游戏通用扫码改 cv", !!r3.result.url && r3.result.url.includes("cv=c3.15.0"));
   }
   // create_login response 武装 pending / 未就绪清除
   let armedStore;
@@ -1795,26 +1798,27 @@ function m233SeedStore(extra) {
       "sky-multi-channel-login.stoverride"), "utf8");
     const matches = [...ov.matchAll(/- match: (.+)/g)].map(m => m[1]);
     const names = [...ov.matchAll(/name: (\S+)/g)].map(m => m[1]);
-    check("覆写 11 条规则 name 全为 provider 名且无 per-rule script",
-      matches.length === 11 &&
-      names.filter(n => n === "sky-multi-channel-login").length >= 11 &&
+    check("覆写 15 条规则 name 全为 provider 名且无 per-rule script",
+      matches.length === 15 &&
+      names.filter(n => n === "sky-multi-channel-login").length >= 15 &&
       !/^\s{6}script:/m.test(ov));
-    check("覆写版本 1.8.0、同域脚本地址带 ?v=1.8.0 防缓存、interval 3600 与面板 query 入口",
-      ov.includes("version: 1.8.0") &&
-      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r9") &&
+    check("覆写版本 1.9.0、同域脚本地址带 ?v=1.9.0 防缓存、interval 3600 与面板 query 入口",
+      ov.includes("version: 1.9.0") &&
+      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.9.0") &&
       !ov.includes("raw.githubusercontent") &&
       ov.includes("interval: 3600") && !ov.includes("interval: 21600") &&
-      !ov.includes("muse.ai") && ov.includes("(?:/?(?:\\?.*)?|/api/.*)?$") &&
+      !ov.includes("muse.ai") && ov.includes("(?:/?(?:\\?.*)?|/(?:api|kuaishou/callback)/.*)?$") &&
       !ov.includes("sky-multi-channel-login.com") && !ov.includes("netease-panel") &&
       !ov.includes("axing" + "817") &&
       ov.includes("require-body: false"));
     const mitm = ov.split("mitm:")[1].split("force-http-engine:")[0];
-    check("MITM 6 域名不含 OPPO/快手与已删 .com 入口",
-      (mitm.match(/- /g) || []).length === 6 &&
+    check("MITM 11 域名含 heytap 四域与快手、无已删 .com 入口",
+      (mitm.match(/- /g) || []).length === 11 &&
       mitm.includes("mgbsdk.matrix.netease.com") &&
       !mitm.includes("sky-multi-channel-login.com") &&
       mitm.includes("beisuye.github.io") &&
-      !mitm.includes("heytap") && !mitm.includes("kuaishou"));
+      ["muc.heytap.com","safe.heytap.com","id.heytap.com","titan.heytap.com","open.kuaishou.com"]
+        .every(h => mitm.includes(h)));
   }
   {
     // 面板与更新同域：面板正则只认根路径与 /api/，静态文件不拦截
@@ -1832,20 +1836,20 @@ function m233SeedStore(extra) {
       !re.test("https://sky-multi-channel-login.com/") &&
       !re.test("https://sky-multi-channel-login.com/api/status") &&
       !re.test(base + "/sky-multi-channel-login.js") &&
-      !re.test(base + "/sky-multi-channel-login.js?v=1.8.0-r9") &&
+      !re.test(base + "/sky-multi-channel-login.js?v=1.9.0") &&
       !re.test(base + "/sky-multi-channel-login.stoverride") &&
       !re.test(base + "/sky-multi-channel-login.plugin") &&
       !re.test(base + "/sky-multi-channel-login.sgmodule") &&
       !re.test(base + "/README.md") && !re.test(base + "/index.html"));
     // 脚本内判定双保险：旧规则误送静态文件进来也直接放行
     const dl = await runScenario({ request: {
-      url: base + "/sky-multi-channel-login.js?v=1.8.0-r9", method: "GET", headers: {} } });
+      url: base + "/sky-multi-channel-login.js?v=1.9.0", method: "GET", headers: {} } });
     check("同域带 ?v= 脚本下载请求脚本内放行",
       Object.keys(dl.result).length === 0);
-    check("带 ?v=1.8.0 脚本地址面板正则与 isPanelRequest 均不拦截",
-      !re.test(base + "/sky-multi-channel-login.js?v=1.8.0-r9") &&
+    check("带 ?v=1.9.0 脚本地址面板正则与 isPanelRequest 均不拦截",
+      !re.test(base + "/sky-multi-channel-login.js?v=1.9.0") &&
       Object.keys(dl.result).length === 0 &&
-      SCRIPT.includes('var VERSION = "1.8.0"') &&
+      SCRIPT.includes('var VERSION = "1.9.0"') &&
       !SCRIPT.includes("axing" + "817") && !SCRIPT.includes("AXING" + "817"));
     const panel = await runScenario({ request: {
       url: base + "/", method: "GET", headers: {} } });
@@ -1935,24 +1939,24 @@ function m233SeedStore(extra) {
     const ovMatches = [...ov2.matchAll(/- match: (.+)/g)].map(m => m[1].trim());
     const pluginRules = plugin.split("\n").filter(l => l.startsWith("http-"));
     const srRules = sgmod.split("\n").filter(l => l.startsWith("sky-"));
-    check("Loon 插件 11 条规则与覆写对应、script-path 全带 ?v=1.8.0-r9",
-      pluginRules.length === 11 &&
+    check("Loon 插件 15 条规则与覆写对应、script-path 全带 ?v=1.9.0",
+      pluginRules.length === 15 &&
       ovMatches.every(pat => plugin.includes(pat.replace(/\//g, "\\/"))) &&
       plugin.includes('argument="platform=loon"') &&
-      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.8\.0-r9/g) || []).length === 11 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
-    check("小火箭模块 11 条规则与覆写对应、script-path 全带 ?v=1.8.0-r9",
-      srRules.length === 11 &&
+      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.9\.0/g) || []).length === 15 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
+    check("小火箭模块 15 条规则与覆写对应、script-path 全带 ?v=1.9.0",
+      srRules.length === 15 &&
       ovMatches.every(pat => sgmod.includes("pattern=" + pat + ",")) &&
       sgmod.includes("argument=platform=shadowrocket") &&
-      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.8\.0-r9/g) || []).length === 11 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
-    const hosts6 = [
+      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.9\.0/g) || []).length === 15 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
+    const hosts11 = [
       "mgbsdk.matrix.netease.com", "beisuye.github.io",
       "mgb-g37.unisdk.netease.com",
-      "service.mkey.163.com", "m.4399api.com", "joint.vivo.com.cn"];
-    check("两平台 MITM 6 域名一致不扩大且无已删 .com 入口",
-      hosts6.every(h => plugin.includes(h) && sgmod.includes(h)) &&
-      !plugin.includes("heytap") && !sgmod.includes("heytap") &&
-      !plugin.includes("kuaishou") && !sgmod.includes("kuaishou") &&
+      "service.mkey.163.com", "m.4399api.com", "joint.vivo.com.cn",
+      "muc.heytap.com", "safe.heytap.com", "id.heytap.com",
+      "titan.heytap.com", "open.kuaishou.com"];
+    check("两平台 MITM 11 域名一致且无已删 .com 入口",
+      hosts11.every(h => plugin.includes(h) && sgmod.includes(h)) &&
       !plugin.includes("sky-multi-channel-login.com") &&
       !sgmod.includes("sky-multi-channel-login.com") &&
       !plugin.includes("netease-panel") && !sgmod.includes("netease-panel") &&
@@ -2022,7 +2026,7 @@ function m233SeedStore(extra) {
     const statusPayload = JSON.parse(statusResp.body);
     check("ProxyPin 状态接口平台标识",
       statusPayload.ok && statusPayload.platform === "proxypin" &&
-      statusPayload.build === "1.8.0-r9");
+      statusPayload.build === "1.9.0");
     const settingsReq = { method: "POST", host: "beisuye.github.io",
       path: "/sky-multi-channel-login/api/settings", queries: {},
       headers: { "Content-Type": "application/json" },
@@ -2064,7 +2068,7 @@ function m233SeedStore(extra) {
     const ppCfg = JSON.parse(fs.readFileSync(path.join(__dirname, "..",
       "sky-multi-channel-login.proxypin.json"), "utf8"));
     const ppRule = Array.isArray(ppCfg) ? ppCfg[0] : ppCfg;
-    check("ProxyPin 配置单条宽正则无全匹配、内嵌脚本与远程地址同版",
+    check("ProxyPin 配置单条宽正则无全匹配、纯内嵌无 remoteUrl 且为新版",
       ppRule && ppRule.enabled === true &&
       typeof ppRule.url === "string" && !ppRule.url.includes(",") &&
       ppRule.url.startsWith("^https://") &&
@@ -2074,9 +2078,8 @@ function m233SeedStore(extra) {
         "https://mgbsdk.matrix.netease.com/ma75/sdk/uni_sauth") &&
       !new RegExp(ppRule.url.replace(/\*/g, ".*")).test(
         "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js") &&
-      ppRule.remoteUrl ===
-        "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.8.0-r9" &&
-      ppRule.script === SCRIPT);
+      !("remoteUrl" in ppRule) && ppRule.name.includes("1.9.0") &&
+      ppRule.script === SCRIPT && ppRule.script.includes('var VERSION = "1.9.0"'));
     const ppRe = new RegExp(ppRule.url.replace(/\*/g, ".*"));
     check("ProxyPin 单条宽正则目标覆盖全且非目标不匹配",
       ["https://beisuye.github.io/sky-multi-channel-login",
@@ -2090,7 +2093,14 @@ function m233SeedStore(extra) {
        "https://service.mkey.163.com/mpay/api/qrcode/query",
        "https://service.mkey.163.com/mpay/api/users/login/qrcode/exchange_token",
        "https://m.4399api.com/openapi/oauth-callback.html",
-       "https://joint.vivo.com.cn/game-subaccount-login"]
+       "https://joint.vivo.com.cn/game-subaccount-login",
+       "https://muc.heytap.com/__oppo_bridge/complete",
+       "https://muc.heytap.com/account-external-sdk/login",
+       "https://safe.heytap.com/x",
+       "https://open.kuaishou.com/oauth2/authorize",
+       "https://open.kuaishou.com/oauth2/web/api/grant",
+       "https://beisuye.github.io/sky-multi-channel-login/kuaishou/callback/u5?code=x",
+       "https://beisuye.github.io/sky-multi-channel-login/?game=g66"]
         .every(u => ppRe.test(u)) &&
       ["https://example.com/api/data",
        "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js",
@@ -2603,17 +2613,65 @@ function m233SeedStore(extra) {
     const spec = fs.readFileSync(
       path.join(__dirname, "..", "SPEC.md"), "utf8");
     check("version.json 与脚本/规则/README/SPEC 一致性",
-      vinfo.version === "1.8.0" && !!vinfo.summary &&
+      vinfo.version === "1.9.0" && !!vinfo.summary &&
       Array.isArray(vinfo.changelog) && vinfo.changelog.length >= 5 &&
-      SCRIPT.includes('var VERSION = "1.8.0"') &&
-      readme.includes("当前版本 **1.8.0**") &&
+      SCRIPT.includes('var VERSION = "1.9.0"') &&
+      readme.includes("当前版本 **1.9.0**") &&
       readme.includes("同步原版 Naptila/netease-android v2.1.3") &&
-      spec.includes("同步原版 v2.1.3（1.7.0）"));
+      spec.includes("同步原版 v2.1.3（1.7.0）") &&
+      spec.includes("893d785"));
     const vreq = await runScenario({ request: {
       url: "https://beisuye.github.io/sky-multi-channel-login/version.json",
       method: "GET", headers: {} } });
     check("version.json 静态文件不被面板拦截",
       Object.keys(vreq.result).length === 0);
+  }
+
+
+  console.log("== 1.9.0 多游戏 ==");
+  {
+    const matrix = {
+      ma75: ["ios","official","huawei","honor_sdk","nearme_vivo","bilibili_sdk","4399com","uc_platform","m233","myapp"],
+      g66: ["ios","official","huawei","honor_sdk","nearme_vivo","oppo","4399com","myapp"],
+      h55: ["ios","official","huawei","honor_sdk","nearme_vivo","oppo","bilibili_sdk","4399com","uc_platform","myapp"],
+      g37: ["ios","official","huawei","honor_sdk","nearme_vivo","oppo","bilibili_sdk","4399com","myapp"],
+      u5: ["ios","official","huawei","honor_sdk","nearme_vivo","oppo","4399com","kuaishou_new","m233","myapp"],
+      ma78: ["ios","official","huawei","honor_sdk","nearme_vivo","uc_platform"]
+    };
+    let matrixOk = true, gamesOk = true;
+    for (const gid of Object.keys(matrix)) {
+      const st = await panelApi("/api/status", { game: gid }, { store: seedState() });
+      const ids = (st.payload.channels || []).map(c => c.id);
+      if (JSON.stringify(ids) !== JSON.stringify(matrix[gid])) matrixOk = false;
+      if (!st.payload.games || st.payload.games.length !== 6 ||
+          st.payload.activeGame !== gid || !st.payload.game.appScheme) gamesOk = false;
+    }
+    check("六游戏渠道矩阵与原版一致", matrixOk);
+    check("status 返回六游戏列表与当前游戏 scheme", gamesOk);
+    const ma75 = await panelApi("/api/status", { game: "ma75" }, { store: seedState() });
+    const ma75ids = ma75.payload.channels.map(c => c.id);
+    check("光遇无 OPPO/快手假入口", !ma75ids.includes("oppo") && !ma75ids.includes("kuaishou_new"));
+    const badMode = await panelApi("/api/mode", { game: "ma75", mode: "oppo" }, { store: seedState() });
+    check("跨游戏渠道模式被拒绝", badMode.payload.ok === false);
+    const badLogin = await panelApi("/api/login/start", { game: "g66", channel: "kuaishou_new" }, { store: seedState() });
+    check("快手只挂蛋仔派对、跨游戏登录被拒绝", badLogin.payload.ok === false);
+    // per-game 状态隔离：g66 切 oppo 不影响 ma75
+    const switched = await panelApi("/api/mode", { game: "g66", mode: "oppo" }, { store: seedState() });
+    const back = await panelApi("/api/status", { game: "ma75" }, { store: switched.store });
+    const g66st = await panelApi("/api/status", { game: "g66" }, { store: switched.store });
+    check("per-game 模式隔离不串游戏", switched.payload.ok &&
+      g66st.payload.activeMode === "oppo" && back.payload.activeMode === "ios");
+    const ks = await panelApi("/api/login/start", { game: "u5", channel: "kuaishou_new" }, { store: seedState() });
+    check("快手 start 返回授权 URL", ks.payload.ok && typeof ks.payload.url === "string" &&
+      ks.payload.url.includes("open.kuaishou.com"), JSON.stringify(ks.payload).slice(0,200));
+    const panel = await runScenario({ request: {
+      url: "https://beisuye.github.io/sky-multi-channel-login/", method: "GET", headers: {} } });
+    const html = panel.result.response.body;
+    check("面板关键元素齐全（tabs/记住扫码/打开游戏/检查更新/自检/ProxyPin提示）",
+      html.includes('id="gameTabs"') && html.includes("记住扫码账号") &&
+      html.includes('id="openApp"') && html.includes('id="checkUpdateBtn"') &&
+      html.includes("自检诊断") && html.includes("ProxyPin 使用顺序") &&
+      html.includes("--accent:#22c55e"));
   }
 
   console.log("\n通过 " + passed + " / " + (passed + failed));
