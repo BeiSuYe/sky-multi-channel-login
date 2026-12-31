@@ -15,7 +15,7 @@
 "use strict";
 
 var VERSION = "1.11.0";
-var BUILD = "1.11.0-r1"; // 构建标识，面板自检显示，确认是否拉到新脚本
+var BUILD = "1.11.0-r2"; // 构建标识，面板自检显示，确认是否拉到新脚本
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
@@ -177,9 +177,6 @@ function detectPlatform() {
   return "stash";
 }
 var PLATFORM_ID = detectPlatform();
-var PLATFORM_LABEL = PLATFORM_ID === "loon" ? "Loon"
-  : PLATFORM_ID === "shadowrocket" ? "Shadowrocket"
-  : PLATFORM_ID === "proxypin" ? "ProxyPin" : "Stash";
 var CURRENT_PHASE = "request";
 
 /* 本地生成响应（面板/API/users 本地应答/回调页），按阶段选 $done 形态。 */
@@ -10312,14 +10309,6 @@ function renderPanelHtml() {
 '#qrbox details.qrfold summary{color:#666;font-size:12px;cursor:pointer;text-align:center}',
 '.diagdetails summary{color:var(--muted);font-size:12px;cursor:pointer;padding:2px 0}',
 '.diagdetails .diag{margin-top:6px}',
-'.wiz{display:grid;gap:6px;margin-top:8px}',
-'.wizitem{border:1px solid var(--border);border-radius:8px;padding:7px 9px;font-size:13px}',
-'.wizitem.ok{border-color:rgba(34,197,94,.45)}',
-'.wizitem.bad{border-color:var(--danger);background:rgba(248,113,113,.08)}',
-'.wizitem.unknown{border-color:rgba(251,191,36,.55)}',
-'.wizitem .wtitle{font-weight:600}.wizitem.ok .wtitle{color:var(--accent)}',
-'.wizitem.bad .wtitle{color:var(--danger)}',
-'.wizitem .wfix{color:var(--muted);font-size:12px;margin-top:2px;white-space:pre-wrap;word-break:break-all}',
 'a.openapp.disabled{background:var(--soft);color:var(--muted);pointer-events:none}',
 '</style></head><body>',
 "<div class=\"topbar\"><div><h1>Sky Multi-Channel Login</h1>",
@@ -10349,7 +10338,7 @@ function renderPanelHtml() {
 "<details class=\"qrfold\" id=\"qrfold\" style=\"display:none\"><summary>二维码原文</summary>",
 "<div class=\"qrtext\" id=\"qrraw\"></div></details></div>",
 "<div id=\"loginmsg\"></div></div>",
-"<div class=\"card\"><h2>自检修复向导</h2><div class=\"wiz\" id=\"wizard\">加载中</div>",
+"<div class=\"card\"><h2>自检诊断</h2>",
 "<details class=\"diagdetails\"><summary>展开诊断详情</summary>",
 "<div class=\"diag\" id=\"diag\">加载中</div></details>",
 "<div style=\"margin-top:8px\"><button class=\"btn primary\" id=\"copyDiag\">复制诊断详情</button> ",
@@ -10406,35 +10395,6 @@ function renderPanelHtml() {
 'function clearLoginState(){stopPoll();if(typeof hideOppoCaptcha==="function")hideOppoCaptcha();if(typeof closeOppoVerify==="function")closeOppoVerify();oppoStepBusy=false;if(loginChannel)api("/api/login/cancel",{channel:loginChannel}).catch(function(){});loginChannel=null;loginEntry=null;loginSession=null;loginMethod=null;',
 '$("qrbox").style.display="none";$("qrsvg").innerHTML="";$("qrtext").textContent="";',
 '$("qrraw").textContent="";$("qrfold").style.display="none";showLogin("");loginMsg("")}',
-'function platformFix(){var p=state.platform||"";',
-'if(p==="loon")return "Loon：配置→插件删除旧 Sky Multi-Channel Login，再从 https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.plugin 重新导入只留一个，确认 16 条规则与 MITM 11 域、三开关开、CA 完全信任，关开 Loon 重连后杀游戏后台重开";',
-'if(p==="shadowrocket")return "小火箭：配置→模块删除旧模块，再从 https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.sgmodule 重新安装并启用，确认 MITM 11 域与证书信任，重启小火箭后杀游戏后台重开";',
-'if(p==="proxypin")return "ProxyPin：删除旧脚本规则，再重新导入 https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.proxypin.json（纯内嵌无 remoteUrl），确认规则名含当前构建标识，开抓包登录、进主页面后手动关抓包";',
-'return "Stash：刷新覆写订阅；规则条数变化或仍异常时删除旧覆写，再从 https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.stoverride 重新导入，确认 16 条脚本与 MITM 11 域，重启 Stash 后杀游戏后台重开"}',
-'function buildWizard(){var items=[];function add(t,st,detail,fix){items.push({t:t,st:st,detail:detail||"",fix:fix||""})}',
-'add("构建版本",state.build?"ok":"bad","版本 "+state.version+" · 构建 "+(state.build||"无构建标识")+" · 平台 "+(state.platformLabel||state.platform||"-"),state.build?"":"脚本过旧："+platformFix());',
-'var exp=state.expectedRules||16;add("规则条数 / 平台","unknown","当前平台应为 "+(state.platform==="proxypin"?"1 条宽正则规则":exp+" 条脚本规则")+"，面板无法直接读取代理 App 规则列表，需手动确认",platformFix());',
-'add("MITM 覆盖","unknown","应含 "+((state.mitmHosts||[]).join(", ")||"11 个域名")+"；面板能打开只证明面板域已解密，不证明游戏域已覆盖","在代理 App 里确认 MITM 含 service.mkey.163.com 与 mgbsdk.matrix.netease.com、证书完全信任；"+platformFix());',
-'var isCh=state.activeMode!=="ios"&&state.activeMode!=="official";',
-'if(isCh)add("桥就绪",state.bridge&&state.bridge.ready?"ok":"bad",state.bridge&&state.bridge.ready?"桥已就绪":"桥未就绪"+(state.bridge&&state.bridge.reason?"："+state.bridge.reason:""),state.bridge&&state.bridge.ready?"":"先在下方账号区点「启用」启用渠道账号；仍未就绪则重新扫码登录该渠道账号");',
-'else add("桥就绪","ok","官服模式不依赖渠道桥");',
-'if(isCh)add("生效账号",state.bridge&&state.bridge.hasAccount?"ok":"bad",state.bridge&&state.bridge.hasAccount?"已有生效账号":"当前渠道无生效账号",state.bridge&&state.bridge.hasAccount?"":"在账号区点账号行右边的「启用」；没有账号先添加账号扫码登录");',
-'else add("生效账号","ok","官服模式无需渠道账号");',
-'var cred=state.activeCredential;',
-'if(isCh){if(!cred)add("凭证有效期 / 续期","bad","无生效账号凭证","添加并启用账号后点 ↻ 检测续期");',
-'else if(cred.verifyStatus==="expired")add("凭证有效期 / 续期","bad","凭证已过期"+(cred.verifyAt?"，检测 "+fmtTime(cred.verifyAt):""),"重新扫码登录该渠道账号，再点「启用」");',
-'else if(cred.verifyStatus==="network_error")add("凭证有效期 / 续期","unknown","上次检测网络异常"+(cred.verifyAt?"，检测 "+fmtTime(cred.verifyAt):""),"确认代理与网络正常后点账号区 ↻ 重新检测续期");',
-'else if(cred.verifyStatus==="valid")add("凭证有效期 / 续期","ok","凭证有效"+(cred.verifyAt?"，检测 "+fmtTime(cred.verifyAt):""));',
-'else add("凭证有效期 / 续期","unknown","尚未检测续期状态，凭证更新 "+fmtTime(cred.updatedAt),"点账号区 ↻ 检测续期；过期则重新扫码登录")}',
-'else add("凭证有效期 / 续期","ok","官服模式不查渠道凭证");',
-'var md=state.lastMpayDiag;var lastAt=Math.max(md?md.at||0:0,state.lastRewrite?state.lastRewrite.at||0:0);',
-'if(!lastAt)add("最近改写 / 游戏请求进脚本","bad","暂无 MPay/uni_sauth 命中记录","先按平台修复重导入规则，再杀游戏后台重开；"+platformFix());',
-'else if(Date.now()-lastAt>600000)add("最近改写 / 游戏请求进脚本","bad","最近命中 "+fmtTime(lastAt)+"，已超过 10 分钟；刚打开游戏仍是旧时间说明游戏请求未进脚本",platformFix()+"；再看代理请求日志里 service.mkey.163.com 与 mgbsdk.matrix.netease.com 是否出现、是否直连绕过或被其他插件抢先");',
-'else add("最近改写 / 游戏请求进脚本","ok","最近命中 "+fmtTime(lastAt));',
-'return items}',
-'function renderWizard(){var el=$("wizard");if(!el)return;el.innerHTML=buildWizard().map(function(it){',
-'var mark=it.st==="ok"?"✓ ":it.st==="bad"?"✗ ":"? ";',
-'return "<div class=\\"wizitem "+it.st+"\\"><div class=\\"wtitle\\">"+mark+esc(it.t)+"</div>"+(it.detail?"<div class=\\"wfix\\">"+esc(redactDiagText(it.detail))+"</div>":"")+(it.fix?"<div class=\\"wfix\\">修复："+esc(redactDiagText(it.fix))+"</div>":"")+"</div>"}).join("")}',
 'function maskTail(v){v=String(v);return v.length<=4?"****":"****"+v.slice(-4)}',
 'function redactDiagText(t){var out=String(t||"");',
 'out=out.replace(/1[3-9]\\d{9}/g,function(m){return m.slice(0,3)+"****"+m.slice(-4)});',
@@ -10445,9 +10405,7 @@ function renderPanelHtml() {
 'out=out.replace(/\\b[A-Za-z0-9_\\-]{32,}\\b/g,function(m){return maskTail(m)});',
 'out=out.replace(/\\b\\d{9,}\\b/g,function(m){return maskTail(m)});',
 'return out}',
-'function diagExportText(){var lines=[$("diag").textContent||""];',
-'buildWizard().forEach(function(it){lines.push("[向导] "+it.t+" "+it.st+(it.detail?" · "+it.detail:"")+(it.fix?" · 修复："+it.fix:""))});',
-'return redactDiagText(lines.join("\\n"))}',,
+'function diagExportText(){return redactDiagText($("diag").textContent||"")}',,
 'function render(){',
 'if(!state)return;',
 'var cur=chan(state.activeMode);',
@@ -10542,7 +10500,7 @@ function renderPanelHtml() {
 'if(Date.now()-md.at>600000)lines.push("提示：MPay 最近命中已超过 10 分钟；若刚打开游戏或选二维码后仍是旧时间，说明游戏请求未进脚本。Loon 请删除旧插件后从固定链接重新导入并启用，确认 MITM/脚本/重写开关开启，再看 Loon 请求日志里 service.mkey.163.com 与 mgbsdk.matrix.netease.com 是否出现、是否被直连绕过或被其他插件抢先");',
 'if(md.uniSauthResult)lines.push("uni_sauth "+md.uniSauthResult+" · 模式 "+(md.uniSauthMode||"-")+(md.uniSauthReason?" · "+md.uniSauthReason:"")+(md.uniSauthVia?" · "+(md.uniSauthVia==="auto_first"?"打开游戏自动注入":"扫码桥注入"):"")+(md.uniSauthTsAgeSec!=null?" · 时间戳年龄 "+md.uniSauthTsAgeSec+"s":"")+(md.uniSauthCount?" · 第"+md.uniSauthCount+"次":"")+(md.uniSauthPrepareMs!=null?" · prepare "+md.uniSauthPrepareMs+"ms/"+(md.uniSauthPrepareAttempts||1)+"次尝试":"")+(md.warmupStage?" · 预热 "+md.warmupStage:""));',
 'if(md.ppStore||md.ppAdapterError||md.ppCoreError||md.ppCoreTimeout)lines.push("ProxyPin 存储 "+(md.ppStore||"-")+(md.ppStoreError?" ("+md.ppStoreError+")":"")+(md.ppStoreFlushError?" · 落盘失败 "+md.ppStoreFlushError:"")+(md.ppAdapterError?" · 适配层异常 "+md.ppAdapterError:"")+(md.ppCoreError?" · 核心异常 "+md.ppCoreError:"")+(md.ppCoreTimeout?" · 核心超时 "+md.ppCoreTimeout:""))}',
-'$("diag").textContent=redactDiagText(lines.join("\\n"));renderWizard();',
+'$("diag").textContent=redactDiagText(lines.join("\\n"));',
 'bind()}',
 'function setMode(mode){api("/api/mode",{mode:mode})',
 '.then(function(r){state=r;render();toast("已切换模式")})}',
@@ -10921,13 +10879,6 @@ function statusPayload(state, gameId) {
   });
   return {
     ok: true, version: VERSION, build: BUILD, platform: PLATFORM_ID,
-    platformLabel: PLATFORM_LABEL,
-    expectedRules: PLATFORM_ID === "proxypin" ? 1 : 16,
-    mitmHosts: MITM_HOSTS.slice(),
-    activeCredential: activeAccount ? {
-      verifyStatus: activeAccount.verifyStatus || "",
-      verifyAt: activeAccount.verifyAt || 0,
-      updatedAt: activeAccount.updatedAt || 0 } : null,
     activeGame: gid,
     game: { id: gid, name: GAMES[gid].name,
       appScheme: GAMES[gid].appScheme },
