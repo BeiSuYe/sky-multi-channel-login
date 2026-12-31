@@ -1,7 +1,7 @@
 # Sky Multi-Channel Login 机制拆解与架构规格
 
 > 网易多游戏多渠道登入器（自研净室重写版）规格书
-> 当前发布版本：1.9.0，构建标识 1.9.0-r3（以仓库根目录 `version.json` 为准；脚本 `VERSION`、三平台规则文件版本与脚本 URL 查询串、README 版本行与更新记录须同值。版本号只在大改动时升级，小修改不升版；本文档修订本身不升版本号）
+> 当前发布版本：1.10.0，构建标识 1.10.0（以仓库根目录 `version.json` 为准；脚本 `VERSION`、三平台规则文件版本与脚本 URL 查询串、README 版本行与更新记录须同值。版本号只在大改动时升级，小修改不升版；本文档修订本身不升版本号）
 > 形态：Stash（.stoverride）/ Loon（.plugin）/ Shadowrocket（.sgmodule）/ ProxyPin（.proxypin.json）四平台共用同一份脚本 `sky-multi-channel-login.js`，核心登录逻辑不分叉，平台差异收敛在脚本适配层；控制台唯一入口 https://beisuye.github.io/sky-multi-channel-login/ ；不越狱、不改 IPA、不重签名。
 > 托管：公开仓库 `BeiSuYe/sky-multi-channel-login` 与 GitHub Pages 同域托管面板 `index.html`、脚本、三平台规则文件与 `version.json`；私有备份仓库同步备份，不作为对外分发入口。用户导入一次后经订阅刷新自动拉取脚本更新，面板「检查更新」为手动触发（见 3.3、8.3、20.6）。
 
@@ -980,3 +980,107 @@ diag 显示 users_request 桥命中与 uni_sauth
 更新日志保留事实叙述，不声称已实测/可用。待真机确认
 面板无未实测文案（ProxyPin 删旧规则重导入确认构建标识
 1.9.0-r3，三平台刷新订阅）。
+
+
+## 26. 同步原版 v2.2.0（1.10.0）
+
+上游水位更新：原版 Naptila/netease-android v2.2.0，提交
+`6bc16d6`（此前水位 v2.1.6 / `893d785`）。逐函数对照 diff
+（先审无可疑外发：新增外发仅 OPPO 滑块组件
+captcha-sec.heytapmobi.com、二次校验页 id.heytap.com 与
+网易 iam/oauth2/refresh，均属登录流程），机制对齐、用
+自研代码实现，不整段复制，GPL-3.0 与致谢保留。大改升
+1.10.0：构建标识 1.10.0，查询串 `?v=1.10.0`，四平台
+规则同步（15→16 条），ProxyPin 纯内嵌重新生成无
+remoteUrl、单条宽正则无逗号，version.json/README 同步。
+
+### 26.1 第三方安卓扫码持久化与自动续期
+
+与既有 rememberQr 的差异：此前记住开关只回填
+is_remember 标记、第三方 SAUTH 只留 30 秒 lastQrSauth，
+iOS 模式不捕获；1.10.0 起记住开启时 exchange 捕获的
+第三方 SAUTH 按游戏持久化到 savedQrUsers（uid 为键、
+单游戏最多 10 个超限删最旧）与 savedQrSauth（最近一条），
+记录含 channel/uid/sauth/qrUser/qrExtInfo/createdAt，
+qrUser 展示名为「渠道名扫码(uid 尾 4 位)」、login_type
+17；exchange 请求游戏 id 亦从 body jf_game_id/game_id
+解析，effGid 可由 SAUTH gameid/ext src 游戏 id 兜底；
+响应 user 同步 login_type 与展示名。重开自动登录新增
+请求规则 `GET /mpay/games/<gid>/devices/<dev>/users/<uid>
+[/info|user_center|logout]`（四平台各加一条、ProxyPin
+宽正则与 ppIsTargetRequest 同步，MITM 不新增）：记住开启、
+命中保存记录、activeMode=official 且桥未就绪时本地应答
+qrUser（logout 回 code 0，user_center 回 user+空入口）。
+uni_sauth：保存记录按请求 sdkuid 命中且渠道一致
+（login_channel 空/netease/同渠道）参与，刚扫码 30 秒
+捕获优先；access_token 临近过期（exp-12h 内或无 exp）
+且 refresh_token 未过期（exp-60s 前）时先 POST
+`/<gid>/sdk/iam/oauth2/refresh`（HMAC 签名、X-Common-SDK
+ios=2.9.3）换新 token，失败沿用原 token；plan 带
+savedQrUid/qrRefreshUid，响应 401 清失效记录，成功回存
+login_json.oauth2.refresh_token 滚动续期。面板：切到
+第三方渠道模式（activeMode 为渠道）隐藏记住开关行，
+官服 iOS/安卓模式显示。
+
+### 26.2 OPPO 扫码风控滑块与二次校验
+
+check 返回 code 101001（web 与 Android SDK 两个 scene
+任一）回 need_captcha（captchaAppId/captchaDomain），
+面板加载滑块组件、成功后带 captchaCode+captchaAppId
+重走 check；validate 成功码但无 ticket 且带
+verificationUrl 时回 need_verify，面板全屏 iframe 打开
+id.heytap.com/identify-engine-web（sceneId/bizAppKey/
+region=CN/processToken），MessageChannel 收
+validate_success ticket 后走
+/completion/v1/redirect-judge（reRegister=false）换
+ticket 再 login，completionUrl 且无 loginInterceptGuide
+提示补全信息改网页登录；accountStatus 非 NORMAL、
+registered=false 分别明确报错。会话 confirmed/
+processToken/sceneId/usedSdkHeaders 存 pendingLogin，
+面板 poll 参数 captcha/verifyTicket/processToken 透传，
+验证期间不重新扫码；扫码会话 deviceId 改持久化设备
+guidUuid。completeLogin：ssoid 必备，accountToken/
+idToken 可缺（二次校验后只有 secondaryTokenMap 时跳过
+authorize，ensureGameLogin 先缓存 token 换票、失败
+refresh 合并 secondaryTokenMap/deviceId 重试，仍失败
+报错不保存）；prepare 沿用同一 ensure 语义（缓存→
+refresh→重试）。二次校验页 identify-engine-web 不注入
+网页登录桥（_oppoWebActive 排除）。
+
+### 26.3 明日之后九游与 vivo 同步
+
+g66 新增 uc_platform：uc_game_id 833255、login_channel
+uc_platform、app_channel allysdk.uc_platform、
+version_code 766、version_name 5.0.766、sdk_version
+9.7.8.0；vivo sdk_version 4.7.2.0→4.9.1.0；g66 新增
+injectPlatformProp（uni_sauth 回填 PLATFORM=ad、iOS
+模式 ios_reset）。九游 prepare 的 loginChannel/
+appChannel 改按游戏配置输出（其余游戏缺省 uc_platform），
+渠道矩阵 g66 增加九游瓷砖（面板 TILES 已有九游、按
+渠道矩阵过滤显示）。明日之后 iOS 客户端旧安卓单渠服
+硬过滤为客户端行为，文档已注明。
+
+### 26.4 ProxyPin 华为/荣耀超时状态同步与九游风控提示
+
+华为/荣耀二维码申请网络失败自动重试一次；长轮询
+async 网络超时回 waiting(code=timeout) 保持会话，
+面板下一轮继续查，不判过期不卡死；面板长轮询中止
+超时 22s→18s（长轮询本身约 8-10s），发起登录加 18s
+AbortController 中止且切渠道/关弹窗取消在途 start；
+面板 api() 对 HTTP 404/5xx/异常状态抛错走重试路径，
+不再把错误页当 JSON 状态同步。九游发短信与短信登录
+state.code 112/113/213 回「触发九游安全风控(code=X)，
+暂不支持自动过验，请稍后重试」，且风控码不触发 si
+重初始化重发。
+
+### 26.5 保留口径与真机待验证
+
+不回退：黑绿配色、游戏栏上下两栏每行三个、点渠道
+瓷砖/账号行只查看、点启用才生效绿色高亮带生效中徽标、
+顶部生效名跟随、面板无未实测标记、ProxyPin 纯内嵌
+去 remoteUrl、华为已通 uni_sauth/prepare 路径与固定
+桥接身份、签名原始时间戳、session-first 存储、单条
+宽正则。真机待验证：记住扫码保存/重开免扫/续期与
+开关显隐、OPPO 滑块与二次校验全链、明日之后九游
+短信登录与 vivo 登录、ProxyPin 华为/荣耀扫码超时
+恢复与光遇华为秒登回归；未实测不声称可用。

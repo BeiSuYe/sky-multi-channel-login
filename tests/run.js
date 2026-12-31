@@ -1996,13 +1996,13 @@ function m233SeedStore(extra) {
       "sky-multi-channel-login.stoverride"), "utf8");
     const matches = [...ov.matchAll(/- match: (.+)/g)].map(m => m[1]);
     const names = [...ov.matchAll(/name: (\S+)/g)].map(m => m[1]);
-    check("覆写 15 条规则 name 全为 provider 名且无 per-rule script",
-      matches.length === 15 &&
-      names.filter(n => n === "sky-multi-channel-login").length >= 15 &&
+    check("覆写 16 条规则 name 全为 provider 名且无 per-rule script",
+      matches.length === 16 &&
+      names.filter(n => n === "sky-multi-channel-login").length >= 16 &&
       !/^\s{6}script:/m.test(ov));
-    check("覆写版本 1.9.0、同域脚本地址带 ?v=1.9.0-r3 防缓存、interval 3600 与面板 query 入口",
-      ov.includes("version: 1.9.0") &&
-      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.9.0-r3") &&
+    check("覆写版本 1.10.0、同域脚本地址带 ?v=1.10.0 防缓存、interval 3600 与面板 query 入口",
+      ov.includes("version: 1.10.0") &&
+      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.10.0") &&
       !ov.includes("raw.githubusercontent") &&
       ov.includes("interval: 3600") && !ov.includes("interval: 21600") &&
       !ov.includes("muse.ai") && ov.includes("(?:/?(?:\\?.*)?|/(?:api|kuaishou/callback)/.*)?$") &&
@@ -2034,20 +2034,20 @@ function m233SeedStore(extra) {
       !re.test("https://sky-multi-channel-login.com/") &&
       !re.test("https://sky-multi-channel-login.com/api/status") &&
       !re.test(base + "/sky-multi-channel-login.js") &&
-      !re.test(base + "/sky-multi-channel-login.js?v=1.9.0-r3") &&
+      !re.test(base + "/sky-multi-channel-login.js?v=1.10.0") &&
       !re.test(base + "/sky-multi-channel-login.stoverride") &&
       !re.test(base + "/sky-multi-channel-login.plugin") &&
       !re.test(base + "/sky-multi-channel-login.sgmodule") &&
       !re.test(base + "/README.md") && !re.test(base + "/index.html"));
     // 脚本内判定双保险：旧规则误送静态文件进来也直接放行
     const dl = await runScenario({ request: {
-      url: base + "/sky-multi-channel-login.js?v=1.9.0-r3", method: "GET", headers: {} } });
+      url: base + "/sky-multi-channel-login.js?v=1.10.0", method: "GET", headers: {} } });
     check("同域带 ?v= 脚本下载请求脚本内放行",
       Object.keys(dl.result).length === 0);
-    check("带 ?v=1.9.0-r3 脚本地址面板正则与 isPanelRequest 均不拦截",
-      !re.test(base + "/sky-multi-channel-login.js?v=1.9.0-r3") &&
+    check("带 ?v=1.10.0 脚本地址面板正则与 isPanelRequest 均不拦截",
+      !re.test(base + "/sky-multi-channel-login.js?v=1.10.0") &&
       Object.keys(dl.result).length === 0 &&
-      SCRIPT.includes('var VERSION = "1.9.0"') &&
+      SCRIPT.includes('var VERSION = "1.10.0"') &&
       !SCRIPT.includes("axing" + "817") && !SCRIPT.includes("AXING" + "817"));
     const panel = await runScenario({ request: {
       url: base + "/", method: "GET", headers: {} } });
@@ -2142,16 +2142,16 @@ function m233SeedStore(extra) {
     const ovMatches = [...ov2.matchAll(/- match: (.+)/g)].map(m => m[1].trim());
     const pluginRules = plugin.split("\n").filter(l => l.startsWith("http-"));
     const srRules = sgmod.split("\n").filter(l => l.startsWith("sky-"));
-    check("Loon 插件 15 条规则与覆写对应、script-path 全带 ?v=1.9.0-r3",
-      pluginRules.length === 15 &&
+    check("Loon 插件 16 条规则与覆写对应、script-path 全带 ?v=1.10.0",
+      pluginRules.length === 16 &&
       ovMatches.every(pat => plugin.includes(pat.replace(/\//g, "\\/"))) &&
       plugin.includes('argument="platform=loon"') &&
-      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.9\.0-r3/g) || []).length === 15 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
-    check("小火箭模块 15 条规则与覆写对应、script-path 全带 ?v=1.9.0-r3",
-      srRules.length === 15 &&
+      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.10\.0/g) || []).length === 16 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
+    check("小火箭模块 16 条规则与覆写对应、script-path 全带 ?v=1.10.0",
+      srRules.length === 16 &&
       ovMatches.every(pat => sgmod.includes("pattern=" + pat + ",")) &&
       sgmod.includes("argument=platform=shadowrocket") &&
-      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.9\.0-r3/g) || []).length === 15 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
+      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.10\.0/g) || []).length === 16 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
     const hosts11 = [
       "mgbsdk.matrix.netease.com", "beisuye.github.io",
       "mgb-g37.unisdk.netease.com",
@@ -2229,7 +2229,7 @@ function m233SeedStore(extra) {
     const statusPayload = JSON.parse(statusResp.body);
     check("ProxyPin 状态接口平台标识",
       statusPayload.ok && statusPayload.platform === "proxypin" &&
-      statusPayload.build === "1.9.0-r3");
+      statusPayload.build === "1.10.0");
     const settingsReq = { method: "POST", host: "beisuye.github.io",
       path: "/sky-multi-channel-login/api/settings", queries: {},
       headers: { "Content-Type": "application/json" },
@@ -2281,9 +2281,9 @@ function m233SeedStore(extra) {
         "https://mgbsdk.matrix.netease.com/ma75/sdk/uni_sauth") &&
       !new RegExp(ppRule.url.replace(/\*/g, ".*")).test(
         "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js") &&
-      !("remoteUrl" in ppRule) && ppRule.name.includes("1.9.0-r3") &&
-      ppRule.script === SCRIPT && ppRule.script.includes('var VERSION = "1.9.0"') &&
-      ppRule.script.includes('var BUILD = "1.9.0-r3"'));
+      !("remoteUrl" in ppRule) && ppRule.name.includes("1.10.0") &&
+      ppRule.script === SCRIPT && ppRule.script.includes('var VERSION = "1.10.0"') &&
+      ppRule.script.includes('var BUILD = "1.10.0"'));
     const ppRe = new RegExp(ppRule.url.replace(/\*/g, ".*"));
     check("ProxyPin 单条宽正则目标覆盖全且非目标不匹配",
       ["https://beisuye.github.io/sky-multi-channel-login",
@@ -2293,6 +2293,7 @@ function m233SeedStore(extra) {
        "https://mgb-g37.unisdk.netease.com/ma75/sdk/uni_sauth",
        "https://service.mkey.163.com/mpay/games/ma75/login_methods",
        "https://service.mkey.163.com/mpay/games/ma75/config",
+       "https://service.mkey.163.com/mpay/games/ma75/devices/dev1/users/uid123/info",
        "https://service.mkey.163.com/mpay/api/qrcode/create_login",
        "https://service.mkey.163.com/mpay/api/qrcode/query",
        "https://service.mkey.163.com/mpay/api/users/login/qrcode/exchange_token",
@@ -2789,11 +2790,11 @@ function m233SeedStore(extra) {
       html.includes('window.addEventListener("pageshow",resumeQrPoll)') &&
       html.includes('window.addEventListener("focus",resumeQrPoll)') &&
       html.includes("now-lastResumeAt<300") &&
-      html.includes("AbortController") && html.includes("isLong?22000:10000") &&
+      html.includes("AbortController") && html.includes("isLong?18000:10000") &&
       html.includes("seq!==pollSeq") &&
       html.includes("pollAbort.abort()") &&
       html.includes("schedulePoll(isLong?600:1800)") &&
-      html.includes("isLong?22000:10000") &&
+      html.includes("isLong?18000:10000") &&
       html.includes("now-pollStartedAt<12000"));
     check("手动检查更新只查自研 version.json 三种结果",
       html.includes('id="checkUpdateBtn"') && html.includes("检查更新") &&
@@ -2817,12 +2818,12 @@ function m233SeedStore(extra) {
     const spec = fs.readFileSync(
       path.join(__dirname, "..", "SPEC.md"), "utf8");
     check("version.json 与脚本/规则/README/SPEC 一致性",
-      vinfo.version === "1.9.0" && !!vinfo.summary &&
+      vinfo.version === "1.10.0" && !!vinfo.summary &&
       Array.isArray(vinfo.changelog) && vinfo.changelog.length >= 5 &&
-      SCRIPT.includes('var VERSION = "1.9.0"') &&
-      SCRIPT.includes('var BUILD = "1.9.0-r3"') &&
-      readme.includes("当前版本 **1.9.0**") && readme.includes("1.9.0-r3") &&
-      spec.includes("1.9.0-r3") &&
+      SCRIPT.includes('var VERSION = "1.10.0"') &&
+      SCRIPT.includes('var BUILD = "1.10.0"') &&
+      readme.includes("当前版本 **1.10.0**") && readme.includes("1.10.0") &&
+      spec.includes("1.10.0") && spec.includes("6bc16d6") &&
       readme.includes("同步原版 Naptila/netease-android v2.1.3") &&
       spec.includes("同步原版 v2.1.3（1.7.0）") &&
       spec.includes("893d785"));
@@ -2834,11 +2835,11 @@ function m233SeedStore(extra) {
   }
 
 
-  console.log("== 1.9.0 多游戏 ==");
+  console.log("== 1.10.0 多游戏与 v2.2.0 同步 ==");
   {
     const matrix = {
       ma75: ["ios","official","huawei","honor_sdk","nearme_vivo","bilibili_sdk","4399com","uc_platform","m233","myapp"],
-      g66: ["ios","official","huawei","honor_sdk","nearme_vivo","oppo","4399com","myapp"],
+      g66: ["ios","official","huawei","honor_sdk","nearme_vivo","oppo","4399com","uc_platform","myapp"],
       h55: ["ios","official","huawei","honor_sdk","nearme_vivo","oppo","bilibili_sdk","4399com","uc_platform","myapp"],
       g37: ["ios","official","huawei","honor_sdk","nearme_vivo","oppo","bilibili_sdk","4399com","myapp"],
       u5: ["ios","official","huawei","honor_sdk","nearme_vivo","oppo","4399com","kuaishou_new","m233","myapp"],
@@ -2878,6 +2879,353 @@ function m233SeedStore(extra) {
       html.includes('id="openApp"') && html.includes('id="checkUpdateBtn"') &&
       html.includes("自检诊断") && html.includes("ProxyPin 使用顺序") &&
       html.includes("--accent:#22c55e"));
+  }
+
+
+  console.log("== 1.10.0 v2.2.0 四项 ==");
+  {
+    const jwt = (exp) => {
+      const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+      return b64({ alg: "none" }) + "." + b64({ exp }) + ".sig";
+    };
+    const exchReq = { url: "https://service.mkey.163.com/mpay/api/users/login/qrcode/exchange_token?jf_game_id=ma75",
+      method: "POST", headers: {}, body: "{}" };
+    const exchResp = (uid) => ({ status: 200, headers: {}, body: JSON.stringify({
+      user: { id: uid, login_channel: "huawei", pc_ext_info: {
+        extra_unisdk_data: JSON.stringify({ SAUTH_JSON: JSON.stringify({
+          sdkuid: uid, login_channel: "huawei", app_channel: "huawei",
+          sessionid: "sess-" + uid, sdk_version: "6.1.0.301",
+          access_token: "at-" + uid }) }) } },
+      ext_info: {} }) });
+    // 记住开启 + iOS 模式扫第三方也保存，展示名/ login_type 同步
+    const saved1 = await runScenario({
+      store: seedState({ activeMode: "ios" }),
+      request: exchReq, response: exchResp("uid123456") });
+    const st1 = JSON.parse(saved1.store.sky_multi_channel_login);
+    const rec1 = st1.savedQrUsers && st1.savedQrUsers.uid123456;
+    const modBody = JSON.parse(saved1.result.body || "{}");
+    check("第三方扫码持久化保存（iOS模式+记住开启）",
+      !!rec1 && rec1.channel === "huawei" &&
+      rec1.qrUser.display_username === "华为扫码(3456)" &&
+      rec1.qrUser.login_type === 17 &&
+      st1.savedQrSauth.uid === "uid123456" &&
+      modBody.user.login_type === 17 &&
+      modBody.user.display_username === "华为扫码(3456)" &&
+      modBody.ext_info.is_remember === true);
+    // 上限 10：预置 10 个旧记录，新增后删最旧
+    const olds = {};
+    for (let i = 0; i < 10; i++) {
+      olds["old" + i] = { gameId: "ma75", channel: "huawei", uid: "old" + i,
+        sauth: { sdkuid: "old" + i }, qrUser: {}, createdAt: 1000 + i };
+    }
+    const saved2 = await runScenario({
+      store: seedState({ activeMode: "official", savedQrUsers: olds }),
+      request: exchReq, response: exchResp("newuid9999") });
+    const st2 = JSON.parse(saved2.store.sky_multi_channel_login);
+    check("持久化单游戏上限 10 个删最旧",
+      Object.keys(st2.savedQrUsers).length === 10 &&
+      !st2.savedQrUsers.old0 && !!st2.savedQrUsers.newuid9999 &&
+      !!st2.savedQrUsers.old9);
+    // 重开本地应答：official 命中、渠道模式不注入、logout/user_center
+    const recSeed = { gameId: "ma75", channel: "huawei", uid: "uid123456",
+      sauth: { sdkuid: "uid123456", login_channel: "huawei",
+        app_channel: "huawei", sessionid: "sess1", sdk_version: "6" },
+      qrUser: { login_type: 17, display_username: "华为扫码(3456)" },
+      qrExtInfo: { is_remember: true }, createdAt: Date.now() };
+    const guReq = (sub) => ({ method: "GET", headers: {},
+      url: "https://service.mkey.163.com/mpay/games/ma75/devices/dev1/users/uid123456" + sub });
+    const gu1 = await runScenario({
+      store: seedState({ activeMode: "official",
+        savedQrUsers: { uid123456: recSeed }, savedQrSauth: recSeed }),
+      request: guReq("/info") });
+    const gu1Body = JSON.parse(gu1.result.response.body);
+    const gu2 = await runScenario({
+      store: seedState({ activeMode: "huawei",
+        savedQrUsers: { uid123456: recSeed } }),
+      request: guReq("/info") });
+    const gu3 = await runScenario({
+      store: seedState({ activeMode: "official",
+        savedQrUsers: { uid123456: recSeed } }),
+      request: guReq("/logout") });
+    const gu4 = await runScenario({
+      store: seedState({ activeMode: "official",
+        savedQrUsers: { uid123456: recSeed } }),
+      request: guReq("/user_center") });
+    check("记住扫码重开本地应答与模式门控",
+      gu1Body.user.display_username === "华为扫码(3456)" &&
+      gu1Body.ext_info.is_remember === true &&
+      Object.keys(gu2.result).length === 0 &&
+      JSON.parse(gu3.result.response.body).code === 0 &&
+      JSON.parse(gu4.result.response.body).user.login_type === 17);
+    // uni_sauth 保存注入 + 临近过期续期 + 成功回存 refresh_token
+    const nowSec = Math.floor(Date.now() / 1000);
+    const recExp = Object.assign({}, recSeed, {
+      refreshToken: jwt(nowSec + 86400 * 20),
+      sauth: Object.assign({}, recSeed.sauth,
+        { access_token: jwt(nowSec - 3600) }) });
+    const shared = seedState({ activeMode: "official",
+      savedQrUsers: { uid123456: recExp }, savedQrSauth: recExp });
+    let refreshSeen = null;
+    const uniReq = uniSauthRequest(Object.assign({}, baseBody,
+      { sdkuid: "uid123456" }));
+    const uni1 = await runScenario({ sharedStore: shared, request: uniReq,
+      http: (url, method, req) => {
+        refreshSeen = { url, body: req.body };
+        return jsonRes({ code: 200, access_token: "new-access-token" });
+      } });
+    const uni1Body = JSON.parse(uni1.result.body || "{}");
+    check("保存扫码 uni_sauth 注入并临近过期自动续期",
+      uni1Body.login_channel === "huawei" &&
+      uni1Body.sdkuid === "uid123456" &&
+      uni1Body.access_token === "new-access-token" &&
+      refreshSeen && refreshSeen.url.includes("/ma75/sdk/iam/oauth2/refresh"));
+    const loginJson = Buffer.from(JSON.stringify({
+      sdkuid: "uid123456", username: "tester",
+      oauth2: { refresh_token: "rt-rolled" }, props: {} })).toString("base64");
+    await runScenario({ sharedStore: shared, request: uniReq,
+      response: { status: 200, headers: {}, body: JSON.stringify(
+        { code: 200, unisdk_login_json: loginJson }) } });
+    const stAfter = JSON.parse(shared.sky_multi_channel_login);
+    check("登录成功回存滚动 refresh_token",
+      stAfter.savedQrUsers.uid123456.refreshToken === "rt-rolled" &&
+      stAfter.savedQrUsers.uid123456.sauth.access_token === "new-access-token");
+    // 401 清失效记录
+    const shared401 = seedState({ activeMode: "official",
+      savedQrUsers: { uid123456: recSeed }, savedQrSauth: recSeed });
+    await runScenario({ sharedStore: shared401, request: uniReq });
+    await runScenario({ sharedStore: shared401, request: uniReq,
+      response: { status: 200, headers: {},
+        body: JSON.stringify({ code: 401 }) } });
+    const st401 = JSON.parse(shared401.sky_multi_channel_login);
+    check("uni_sauth 401 清失效保存记录",
+      !st401.savedQrUsers.uid123456 && !st401.savedQrSauth);
+    // 面板记住开关显隐（渠道模式隐藏）
+    const panel = await runScenario({ request: {
+      url: "https://beisuye.github.io/sky-multi-channel-login/",
+      method: "GET", headers: {} } });
+    const phtml = panel.result.response.body;
+    check("切第三方渠道隐藏记住开关、两栏与启用语义不回退",
+      phtml.includes('id="rememberRow"') &&
+      phtml.includes('$("rememberRow").style.display=isChannel?"none":""') &&
+      phtml.includes("grid-template-columns:repeat(3,minmax(0,1fr))") &&
+      phtml.includes("data-enable") && !phtml.includes("未实测"));
+  }
+  {
+    // OPPO 风控：need_captcha -> need_verify -> judge -> 无 idToken 换票
+    const seen = [];
+    let gameLoginCalls = 0;
+    const oppoHttp = (url, method, req) => {
+      seen.push(url);
+      if (url.includes("generate-qrcode")) {
+        return jsonRes({ code: 200, data: { qid: "qid1",
+          qrcodeUrl: "https://example.invalid/qr.png" } });
+      }
+      if (url.includes("check-qrcode")) {
+        return jsonRes({ code: 200, data: { qrCodeStatus: "CONFIRMED" } });
+      }
+      if (url.includes("/identity/v1/authn/check")) {
+        // 解信封看 captchaCode 是否带上
+        const storeRaw = oppoStore.sky_multi_channel_login;
+        const sess = JSON.parse(storeRaw).pendingLogin["g66:oppo"];
+        const payload = JSON.parse(req.body);
+        const enc = Buffer.from(payload.split(".")[2], "base64");
+        const decipher = crypto.createDecipheriv("aes-128-ctr",
+          Buffer.from(sess.aesKey, "utf8"), Buffer.from(sess.aesIv, "utf8"));
+        const plain = JSON.parse(Buffer.concat(
+          [decipher.update(enc), decipher.final()]).toString("utf8"));
+        seen.push("checkPlain:" + JSON.stringify(plain));
+        if (!plain.captchaCode) return jsonRes({ code: 101001, data: {} });
+        return jsonRes({ code: 200, data: { processToken: "pt1" } });
+      }
+      if (url.includes("/identity/v1/authn/validate")) {
+        return jsonRes({ code: 200,
+          data: { verificationUrl: "https://id.heytap.com/x" } });
+      }
+      if (url.includes("/completion/v1/redirect-judge")) {
+        return jsonRes({ code: 200, data: { ticket: "ticket2" } });
+      }
+      if (url.includes("/identity/v1/authn/login")) {
+        return jsonRes({ code: 200, data: { ssoid: "sso1",
+          userName: "OPPO号",
+          secondaryTokenMap: { "com.heytap.htms": "sec-old" } } });
+      }
+      if (url.includes("/api/token/refresh")) {
+        return jsonRes({ success: true, data: {
+          secondaryTokenMap: { "com.heytap.htms": "sec-new" } } });
+      }
+      if (url.includes("/gamesdk/v2/user/login")) {
+        gameLoginCalls++;
+        if (gameLoginCalls === 1) {
+          return jsonRes({ code: "500", msg: "expired" });
+        }
+        return jsonRes({ code: "200", ticket: "gticket",
+          userDto: { userName: "OPPO号", age: 22 },
+          gameAccounts: [{ id: "ga1", accountName: "GU1" }] });
+      }
+      if (url.includes("account-latest-role")) {
+        return jsonRes({ code: "200", accountMsgDtoList: [
+          { accountId: "ga1", accountName: "GU1", roleName: "角色",
+            loginTime: 5 }] });
+      }
+      return jsonRes({ code: 200, data: {} });
+    };
+    const oppoStore = seedState({ activeGame: "g66" });
+    const start = await panelApi("/api/login/start",
+      { game: "g66", channel: "oppo", method: "qr" },
+      { store: oppoStore, http: oppoHttp });
+    Object.assign(oppoStore, start.store);
+    const poll1 = await panelApi("/api/login/poll",
+      { game: "g66", channel: "oppo" },
+      { store: oppoStore, http: oppoHttp });
+    Object.assign(oppoStore, poll1.store);
+    check("OPPO check 风控回 need_captcha 滑块参数",
+      start.payload.ok && poll1.payload.status === "need_captcha" &&
+      poll1.payload.captchaAppId === "4060aaa7cc8011b8664cb83cf655c3c0" &&
+      poll1.payload.captchaDomain.includes("captcha-sec.heytapmobi.com"),
+      JSON.stringify(poll1.payload).slice(0, 200));
+    const poll2 = await panelApi("/api/login/poll",
+      { game: "g66", channel: "oppo", captcha: "captcha-code-1" },
+      { store: oppoStore, http: oppoHttp });
+    Object.assign(oppoStore, poll2.store);
+    check("OPPO 滑块通过后 validate 二次校验回 need_verify",
+      poll2.payload.status === "need_verify" &&
+      poll2.payload.verifyUrl.includes("identify-engine-web") &&
+      poll2.payload.verifyUrl.includes("processToken=pt1") &&
+      seen.some(x => x.includes('"captchaCode":"captcha-code-1"')),
+      JSON.stringify(poll2.payload).slice(0, 200));
+    const poll3 = await panelApi("/api/login/poll",
+      { game: "g66", channel: "oppo", verifyTicket: "vticket",
+        processToken: "pt1" },
+      { store: oppoStore, http: oppoHttp });
+    const oppoState = JSON.parse(poll3.store.sky_multi_channel_login);
+    const oppoAcct = oppoState.games.g66.accounts.oppo[0];
+    check("OPPO 二次校验完成无 idToken 靠 refresh 换票保存",
+      poll3.payload.status === "done" && !!oppoAcct &&
+      oppoAcct.cred.authorized === false &&
+      oppoAcct.cred.chosenAccountId === "ga1" &&
+      seen.some(x => x.includes("redirect-judge")) &&
+      seen.some(x => x.includes("/api/token/refresh")),
+      JSON.stringify(poll3.payload).slice(0, 200));
+    const panel = await runScenario({ request: {
+      url: "https://beisuye.github.io/sky-multi-channel-login/",
+      method: "GET", headers: {} } });
+    const phtml = panel.result.response.body;
+    check("面板 OPPO 滑块与二次校验 UI 齐全",
+      phtml.includes("showOppoCaptcha") && phtml.includes("openOppoVerify") &&
+      phtml.includes("dx-captcha/index.js") &&
+      phtml.includes("identify$$channel_loaded$$") &&
+      phtml.includes("need_captcha") && phtml.includes("need_verify"));
+  }
+  {
+    // 明日之后九游参数 + vivo 同步 + prepare channel 输出
+    check("明日之后九游与 vivo 参数同步",
+      SCRIPT.includes("uc_game_id: 833255") &&
+      SCRIPT.includes('app_channel: "allysdk.uc_platform"') &&
+      SCRIPT.includes('package_name: "com.netease.mrzh.vivo", sdk_version: "4.9.1.0"'));
+    const g66Body = { gameid: "g66", platform: "ios",
+      login_channel: "netease", app_channel: "app_store",
+      source_app_channel: "app_store", source_platform: "ios",
+      sdkuid: "x", sessionid: "y", sdk_version: "1.0" };
+    const g66Json = JSON.stringify(g66Body);
+    const g66Sign = crypto.createHmac("sha256",
+      "-BQb6RCHHhYI1ADS6pJigOehE-sITVya")
+      .update("POST/g66/sdk/uni_sauth" + g66Json + "\n1700000000\nnonce123")
+      .digest("hex");
+    const g66Store = seedState({ activeGame: "g66", games: { g66: {
+      activeMode: "uc_platform",
+      accounts: { uc_platform: [{ id: "uc_platform:phone1", uid: "phone1",
+        nick: "九游号", cred: { sid: "sid1", accountId: "aid1",
+          sidExpiresAt: Date.now() + 3600000 } }] },
+      selected: { uc_platform: "uc_platform:phone1" } } } });
+    const g66Uni = await runScenario({ store: g66Store, request: {
+      url: "https://mgbsdk.matrix.netease.com/g66/sdk/uni_sauth",
+      method: "POST",
+      headers: { "X-Client-Sign": g66Sign,
+        "X-Gas-Timestamp": "1700000000", "X-Gas-Nonce": "nonce123" },
+      body: g66Json } });
+    const g66Out = JSON.parse(g66Uni.result.body || "{}");
+    check("明日之后九游 prepare 输出 login/app channel 与 sdk 版本",
+      g66Out.login_channel === "uc_platform" &&
+      g66Out.app_channel === "allysdk.uc_platform" &&
+      g66Out.sdk_version === "9.7.8.0" && g66Out.sdkuid === "aid1",
+      JSON.stringify(g66Out).slice(0, 200));
+    // 九游风控提示（发短信 112 / 登录 213）
+    const seenSms = [];
+    const sms = await panelApi("/api/login/start",
+      { game: "g66", channel: "uc_platform", step: "send",
+        phone: "13800000000" },
+      { store: ucSeedStore(), http: ucMock({
+        "unifiedAccount.sendSmsCode": () =>
+          ({ state: { code: 112, msg: "risk" }, data: {} }) }, seenSms) });
+    check("九游发短信风控明确提示不重发",
+      !sms.payload.ok && sms.payload.error.includes("九游安全风控(code=112)") &&
+      seenSms.filter(x => x.plain.service ===
+        "unifiedAccount.sendSmsCode").length === 1,
+      JSON.stringify(sms.payload).slice(0, 200));
+    const seenLogin = [];
+    const ucLogin = await panelApi("/api/login/start",
+      { game: "g66", channel: "uc_platform", step: "login",
+        phone: "13800000000", smsCode: "123456" },
+      { store: ucSeedStore(), http: ucMock({
+        "unifiedAccount.loginBySmsCode": () =>
+          ({ state: { code: 213, msg: "risk" }, data: {} }) }, seenLogin) });
+    check("九游登录风控明确提示",
+      !ucLogin.payload.ok &&
+      ucLogin.payload.error.includes("九游安全风控(code=213)"),
+      JSON.stringify(ucLogin.payload).slice(0, 200));
+  }
+  {
+    // 华为/荣耀扫码超时状态同步：申请重试一次、长轮询超时等待
+    let hwCreate = 0;
+    const hwHttp = (url) => {
+      if (url.includes("getqrInfo")) {
+        hwCreate++;
+        if (hwCreate === 1) throw new Error("timeout");
+        return jsonRes({ qrToken: "hwtok", content: "https://example.invalid/hw",
+          qrCode: "hwqr" });
+      }
+      if (url.includes("/DimensionalCode/async")) throw new Error("timeout");
+      return jsonRes({});
+    };
+    const hwStart = await panelApi("/api/login/start",
+      { channel: "huawei", method: "qr" },
+      { store: seedState(), http: hwHttp });
+    const hwPoll = await panelApi("/api/login/poll",
+      { channel: "huawei", session: hwStart.payload.session },
+      { store: hwStart.store, http: hwHttp });
+    check("华为二维码申请重试一次且长轮询超时保持等待",
+      hwStart.payload.ok && hwCreate === 2 &&
+      hwPoll.payload.status === "waiting",
+      JSON.stringify(hwPoll.payload).slice(0, 200));
+    let honorCreate = 0;
+    const honorHttp = (url) => {
+      if (url.includes("getqrInfo")) {
+        honorCreate++;
+        if (honorCreate === 1) throw new Error("timeout");
+        return jsonRes({ qrToken: "hotok",
+          content: "https://example.invalid/ho?qRCode=hoqr&qrSiteID=1" });
+      }
+      if (url.includes("/DimensionalCode/async")) throw new Error("timeout");
+      return jsonRes({});
+    };
+    const hoStart = await panelApi("/api/login/start",
+      { channel: "honor_sdk", method: "qr" },
+      { store: seedState(), http: honorHttp });
+    const hoPoll = await panelApi("/api/login/poll",
+      { channel: "honor_sdk" },
+      { store: hoStart.store, http: honorHttp });
+    check("荣耀二维码申请重试一次且长轮询超时保持等待",
+      hoStart.payload.ok && honorCreate === 2 &&
+      hoPoll.payload.status === "waiting",
+      JSON.stringify(hoPoll.payload).slice(0, 200));
+    const panel = await runScenario({ request: {
+      url: "https://beisuye.github.io/sky-multi-channel-login/",
+      method: "GET", headers: {} } });
+    const phtml = panel.result.response.body;
+    check("面板长轮询 18s 中止与发起登录 18s 中止、API 异常抛错",
+      phtml.includes("isLong?18000:10000") &&
+      phtml.includes("startAbort") && phtml.includes("},18000)") &&
+      phtml.includes('throw new Error("HTTP "+r.status)'));
   }
 
   console.log("\n通过 " + passed + " / " + (passed + failed));
