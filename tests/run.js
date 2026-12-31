@@ -310,7 +310,7 @@ function m233SeedStore(extra) {
       html.indexOf('state.game.appScheme+"://"') >= 0);
     check("二维码关闭按钮与原文折叠兜底", html.indexOf('id="qrClose"') >= 0 &&
       html.indexOf('id="qrfold"') >= 0 &&
-      html.indexOf("二维码生成失败，请用下方网页登录") >= 0 &&
+      html.indexOf("二维码生成失败，请用网页登录") >= 0 &&
       html.indexOf('$("qrtext").textContent=r.qrText') < 0);
     check("tile 点击只选中查看、不直接切换生效",
       html.indexOf('var nextChannel=el.getAttribute("data-tile");') >= 0 &&
@@ -502,7 +502,7 @@ function m233SeedStore(extra) {
       html.indexOf("uni_sauth 签名") >= 0);
     check("网页打开方式照原版：vivo/4399 同页、华为荣耀新标签、QQ scheme 同页",
       html.indexOf("else if(r.url){showLogin(") >= 0 &&
-      html.indexOf("点下方按钮在官方页面登录，完成后自动回到本页") >= 0 &&
+      html.indexOf("点按钮在官方页面登录，完成后自动回到本页") >= 0 &&
       html.indexOf('((r.url.indexOf("http")===0&&!r.urlSamePage)?" target=\\"_blank\\"":"")') >= 0 &&
       html.indexOf("urlSamePage") >= 0);
     check("添加账号按钮与登录入口文案",
@@ -2236,7 +2236,7 @@ function m233SeedStore(extra) {
     const statusPayload = JSON.parse(statusResp.body);
     check("ProxyPin 状态接口平台标识",
       statusPayload.ok && statusPayload.platform === "proxypin" &&
-      statusPayload.build === "1.11.0-r2");
+      statusPayload.build === "1.11.0-r3");
     const settingsReq = { method: "POST", host: "beisuye.github.io",
       path: "/sky-multi-channel-login/api/settings", queries: {},
       headers: { "Content-Type": "application/json" },
@@ -2290,7 +2290,7 @@ function m233SeedStore(extra) {
         "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js") &&
       !("remoteUrl" in ppRule) && ppRule.name.includes("1.11.0") &&
       ppRule.script === SCRIPT && ppRule.script.includes('var VERSION = "1.11.0"') &&
-      ppRule.script.includes('var BUILD = "1.11.0-r2"') && ppRule.name.includes("1.11.0"));
+      ppRule.script.includes('var BUILD = "1.11.0-r3"') && ppRule.name.includes("1.11.0"));
     const ppRe = new RegExp(ppRule.url.replace(/\*/g, ".*"));
     check("ProxyPin 单条宽正则目标覆盖全且非目标不匹配",
       ["https://beisuye.github.io/sky-multi-channel-login",
@@ -2828,7 +2828,7 @@ function m233SeedStore(extra) {
       vinfo.version === "1.11.0" && !!vinfo.summary &&
       Array.isArray(vinfo.changelog) && vinfo.changelog.length >= 5 &&
       SCRIPT.includes('var VERSION = "1.11.0"') &&
-      SCRIPT.includes('var BUILD = "1.11.0-r2"') &&
+      SCRIPT.includes('var BUILD = "1.11.0-r3"') &&
       vinfo.summary.includes("1.11.0") &&
       readme.includes("当前版本 **1.11.0**") && readme.includes("1.10.0-r1") &&
       spec.includes("26.6 1.10.0-r1") && readme.includes("1.10.0") &&
@@ -3373,11 +3373,11 @@ function m233SeedStore(extra) {
       .filter(l => l.includes("sky-mpay-game-user"))[0] || "";
     const guSgLine = sgR1.split("\n")
       .filter(l => l.startsWith("sky-mpay-game-user"))[0] || "";
-    check("game-user 规则不要求 body 且查询串 1.11.0-r2",
+    check("game-user 规则不要求 body 且查询串 1.11.0-r3",
       !guPluginLine.includes("requires-body") &&
       guSgLine.includes("requires-body=0") &&
-      ovR1.includes("?v=1.11.0-r2") &&
-      SCRIPT.includes('var BUILD = "1.11.0-r2"') &&
+      ovR1.includes("?v=1.11.0-r3") &&
+      SCRIPT.includes('var BUILD = "1.11.0-r3"') &&
       SCRIPT.includes("本地账号校验"));
   }
 
@@ -3489,7 +3489,7 @@ function m233SeedStore(extra) {
     const names111 = { ma75: "光·遇", g66: "明日之后", h55: "第五人格",
       g37: "阴阳师", u5: "蛋仔派对", ma78: "实况足球" };
     const server111 = {
-      version: "1.11.0", build: "1.11.0-r2", platform: "loon",
+      version: "1.11.0", build: "1.11.0-r3", platform: "loon",
       activeGame: "ma75", activeMode: "huawei",
       game: { id: "ma75", name: "光·遇", appScheme: schemes.ma75 },
       games: Object.keys(schemes).map(id => ({ id, name: names111[id] })),
@@ -3605,7 +3605,7 @@ function m233SeedStore(extra) {
       !SCRIPT.includes("previewDiag") && !html111.includes("预览") &&
       !html111.includes("自检修复向导") && html111.includes("复制诊断详情") &&
       html111.includes('id="openApp"') &&
-      SCRIPT.includes('var BUILD = "1.11.0-r2"'));
+      SCRIPT.includes('var BUILD = "1.11.0-r3"'));
     const diag111 = els111.diag.textContent;
     els111.copyDiag.onclick();
     await tick111();
@@ -3615,6 +3615,176 @@ function m233SeedStore(extra) {
       copied111.length > 0 && copied111 === diag111 &&
       secrets111.every(x => !copied111.includes(x)) &&
       !copied111.includes("[向导]"));
+  }
+
+
+  console.log("== 1.11.0-r3 登录浮层弹窗 ==");
+  {
+    const panelRes3 = await runScenario({ request: { method: "GET", headers: {},
+      url: "https://beisuye.github.io/sky-multi-channel-login/" } });
+    const html3 = panelRes3.result.response.body;
+    const modalAt = html3.indexOf('id="loginModal"');
+    check("登录区在浮层内、渠道卡下方无展开区",
+      modalAt > html3.indexOf('id="channels"') &&
+      html3.indexOf('id="loginarea"') > modalAt &&
+      html3.indexOf('id="qrbox"') > modalAt &&
+      html3.indexOf('id="loginmsg"') > modalAt &&
+      html3.indexOf('id="qrClose"') > modalAt &&
+      html3.indexOf("自检诊断") > modalAt &&
+      html3.includes(".loginmodal{position:fixed;inset:0") &&
+      html3.includes("max-width:380px") &&
+      SCRIPT.includes('var BUILD = "1.11.0-r3"'));
+    const panelJs3 = html3.match(/<script>([\s\S]*)<\/script>/)[1];
+    const server3 = {
+      version: "1.11.0", build: "1.11.0-r3", platform: "loon",
+      activeGame: "ma75", activeMode: "huawei",
+      game: { id: "ma75", name: "光·遇",
+        appScheme: "com.netease.mpay.2jfepsztqu7vc0fg" },
+      games: [{ id: "ma75", name: "光·遇" }],
+      settings: { rememberQr: true },
+      bridge: { ready: true, hasAccount: true, pendingArmed: false },
+      channels: [
+        { id: "ios", name: "官服 iOS", kind: "official", accounts: [] },
+        { id: "official", name: "官服安卓", kind: "official", accounts: [] },
+        { id: "huawei", name: "华为", kind: "channel", accounts: [
+          { id: "huawei:u1", uid: "u1", nick: "号一", selected: true,
+            updatedAt: 1 }] }
+      ]
+    };
+    const els3 = {};
+    const mkEl3 = () => ({ style: {}, className: "", textContent: "",
+      innerHTML: "", disabled: false, href: "", value: "", onclick: null,
+      scrollIntoView() {}, removeAttribute(n) { if (n === "href") this.href = ""; } });
+    let bound3 = {};
+    const doc3 = {
+      hidden: false, addEventListener() {},
+      getElementById(id) { return els3[id] || (els3[id] = mkEl3()); },
+      querySelectorAll(sel) {
+        const attr = sel.replace(/^\[|\]$/g, "");
+        const src = ["gameTabs", "tiles", "channels", "loginarea"]
+          .map(id => (els3[id] && els3[id].innerHTML) || "").join("\n");
+        const out = [];
+        for (const tag of src.match(/<[^>]+>/g) || []) {
+          const m = tag.match(new RegExp(attr + '="([^"]*)"'));
+          if (!m) continue;
+          const entry = tag.match(/data-entry="([^"]*)"/);
+          const el = mkEl3();
+          el.getAttribute = (n) => n === attr ? m[1]
+            : n === "data-entry" ? (entry ? entry[1] : null) : null;
+          out.push(el);
+        }
+        bound3[attr] = out;
+        return out;
+      }
+    };
+    const calls3 = [];
+    let nextStart3 = null;
+    const sandbox3 = {
+      console, setTimeout, clearTimeout, AbortController,
+      location: { pathname: "/sky-multi-channel-login/" },
+      document: doc3,
+      window: { addEventListener() {} },
+      navigator: { clipboard: { writeText() { return Promise.resolve(); } } },
+      confirm: () => true,
+      fetch(url, opt) {
+        const body = opt && opt.body ? JSON.parse(opt.body) : {};
+        calls3.push({ url, body });
+        let payload;
+        if (url.includes("/api/login/start")) payload = nextStart3;
+        else if (url.includes("/api/login/cancel")) payload = { ok: true };
+        else if (url.includes("/api/login/poll"))
+          payload = { ok: true, status: "waiting", message: "等待确认" };
+        else payload = JSON.parse(JSON.stringify(server3));
+        return Promise.resolve({ ok: true, status: 200,
+          json: () => Promise.resolve(JSON.parse(JSON.stringify(payload))) });
+      }
+    };
+    sandbox3.globalThis = sandbox3;
+    vm.createContext(sandbox3);
+    vm.runInContext(panelJs3, sandbox3);
+    const tick3 = () => new Promise(r => setTimeout(r, 10));
+    await tick3();
+    const methodBtn3 = (v) => (bound3["data-loginmethod"] || [])
+      .filter(e => e.getAttribute("data-loginmethod") === v)[0];
+    const startCount3 = () =>
+      calls3.filter(c => c.url.includes("/api/login/start")).length;
+    const cancelCount3 = () =>
+      calls3.filter(c => c.url.includes("/api/login/cancel")).length;
+    const pollCount3 = () =>
+      calls3.filter(c => c.url.includes("/api/login/poll")).length;
+    // 点二维码登录：浮层出现、二维码在浮层内
+    nextStart3 = { ok: true, status: "waiting",
+      qrText: "https://example.invalid/qr1",
+      url: "https://example.invalid/web", urlLabel: "网页登录",
+      message: "用华为 App 扫码确认", session: { id: "s1" } };
+    methodBtn3("qr").onclick();
+    await tick3();
+    check("点登录浮层出现且二维码在浮层内",
+      els3.loginModal.style.display === "flex" &&
+      els3.loginModal.className.includes("open") &&
+      els3.loginModalTitle.textContent === "华为登录" &&
+      els3.qrbox.style.display === "block" &&
+      els3.qrsvg.innerHTML.includes("<svg") &&
+      els3.loginmsg.textContent.includes("扫码"));
+    // 关闭：停轮询、清会话、浮层隐藏、内容清空
+    els3.qrClose.onclick();
+    await tick3();
+    const pollsAfterClose3 = pollCount3();
+    await new Promise(r => setTimeout(r, 60));
+    check("关闭浮层停轮询清会话且不残留二维码",
+      els3.loginModal.style.display === "none" &&
+      cancelCount3() === 1 &&
+      calls3.filter(c => c.url.includes("/api/login/cancel"))[0]
+        .body.channel === "huawei" &&
+      els3.qrsvg.innerHTML === "" && els3.loginarea.innerHTML === "" &&
+      els3.loginmsg.textContent === "" && pollCount3() === pollsAfterClose3);
+    // 重开：重新发起、旧二维码不残留
+    nextStart3 = { ok: true, status: "waiting",
+      qrText: "https://example.invalid/qr2", message: "重新扫码",
+      session: { id: "s2" } };
+    const startsBefore3 = startCount3();
+    methodBtn3("qr").onclick();
+    await tick3();
+    check("关闭后重开浮层重新发起登录",
+      startCount3() === startsBefore3 + 1 &&
+      els3.loginModal.style.display === "flex" &&
+      els3.qrsvg.innerHTML.includes("<svg") &&
+      els3.loginmsg.textContent === "重新扫码");
+    // 点遮罩关闭走同一清理
+    els3.loginModal.onclick({ target: els3.loginModal });
+    await tick3();
+    check("点遮罩关闭浮层同样停轮询清会话",
+      els3.loginModal.style.display === "none" && cancelCount3() === 2 &&
+      els3.qrsvg.innerHTML === "");
+    // 网页登录：浮层内显示网页登录按钮、无二维码展开
+    nextStart3 = { ok: true, status: "waiting",
+      qrText: "https://example.invalid/qr3",
+      url: "https://example.invalid/web", urlLabel: "网页登录",
+      message: "点按钮完成登录", session: { id: "s3" } };
+    methodBtn3("web").onclick();
+    await tick3();
+    check("网页登录在浮层内显示按钮",
+      els3.loginModal.style.display === "flex" &&
+      els3.qrbox.style.display === "none" &&
+      els3.loginarea.innerHTML.includes("网页登录") &&
+      els3.loginarea.innerHTML.includes("https://example.invalid/web"));
+    els3.qrClose.onclick();
+    await tick3();
+    // 成功态：浮层内显示打开游戏、账号区刷新
+    nextStart3 = { ok: true, status: "done",
+      payload: JSON.parse(JSON.stringify(server3)) };
+    methodBtn3("qr").onclick();
+    await tick3();
+    check("登录成功浮层内显示成功态与打开游戏",
+      els3.loginModal.style.display === "flex" &&
+      els3.loginarea.innerHTML.includes("打开光·遇") &&
+      els3.loginmsg.textContent.includes("账号已保存") &&
+      els3.qrbox.style.display === "none");
+    els3.qrClose.onclick();
+    await tick3();
+    check("成功后关闭浮层恢复面板",
+      els3.loginModal.style.display === "none" &&
+      els3.loginarea.innerHTML === "");
   }
 
   console.log("\n通过 " + passed + " / " + (passed + failed));

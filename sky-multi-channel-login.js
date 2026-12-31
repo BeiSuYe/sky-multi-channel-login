@@ -15,7 +15,7 @@
 "use strict";
 
 var VERSION = "1.11.0";
-var BUILD = "1.11.0-r2"; // 构建标识，面板自检显示，确认是否拉到新脚本
+var BUILD = "1.11.0-r3"; // 构建标识，面板自检显示，确认是否拉到新脚本
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
@@ -8557,7 +8557,7 @@ function _oppoQrConfirm(ctx, session, captchaCode, done) {
       captchaAppId: _OPPO.captchaAppId,
       captchaDomain: _OPPO.captchaDomain,
       message: cap ? "滑块校验未通过，请重试"
-        : "OPPO 触发安全校验，请完成下方滑块验证",
+        : "OPPO 触发安全校验，请完成滑块验证",
       tip: "验证通过后将自动登录，无需重新扫码"
     });
   };
@@ -8701,7 +8701,7 @@ function _oppoQrVerifyDone(ctx, session, verifyTicket, verifyProcessToken, done)
         if (judgeRes.data.completionUrl &&
             !judgeRes.data.loginInterceptGuide) {
           done(_oppoErr("oppo.qrJudge",
-            "OPPO 账号需补全信息，请点击下方「网页登录」完成"), null);
+            "OPPO 账号需补全信息，请点击「网页登录」完成"), null);
           return;
         }
       }
@@ -10284,6 +10284,17 @@ function renderPanelHtml() {
 '#qrbox{background:#fff;border-radius:10px;padding:14px;text-align:center;display:none;margin-top:10px}',
 '#qrbox .qrtext{color:#111;font-size:12px;word-break:break-all;font-family:ui-monospace,monospace}',
 '#qrbox img{width:220px;height:220px;max-width:100%}',
+'.loginmodal{position:fixed;inset:0;z-index:50;display:none;align-items:center;',
+'justify-content:center;background:rgba(0,0,0,.66);padding:16px;box-sizing:border-box}',
+'.loginmodal.open{display:flex}',
+'.loginmodal-card{background:var(--card);border:1px solid var(--border);',
+'border-radius:14px;padding:14px;width:100%;max-width:380px;max-height:92vh;',
+'overflow-y:auto;box-sizing:border-box}',
+'.loginmodal-head{display:flex;align-items:center;justify-content:space-between;',
+'gap:8px;font-size:15px;font-weight:600;color:var(--accent)}',
+'button.btn.modalclose{padding:7px 14px;font-size:14px}',
+'.loginmodal #qrbox{margin-top:10px}',
+'.loginmodal #loginmsg{margin-top:10px}',
 '.captcha{position:relative;background:#fff;border-radius:10px;overflow:hidden;margin-top:8px}',
 '.captcha img.bg{display:block;width:100%}',
 '.captcha img.piece{position:absolute;top:0;height:100%;pointer-events:none}',
@@ -10302,9 +10313,6 @@ function renderPanelHtml() {
 'border-top:1px solid var(--border)}',
 'a.openapp{background:var(--accent);color:#04150a;font-weight:600;text-decoration:none;',
 'border-radius:8px;padding:5px 12px;font-size:13px;flex:none}',
-'.qrhead{display:flex;align-items:center;justify-content:space-between;color:#111;',
-'font-size:13px;font-weight:600;margin-bottom:8px}',
-'#qrbox button.qrclose{background:#f0f0f0;border-color:#ddd;color:#111}',
 '#qrbox details.qrfold{margin-top:8px;text-align:left}',
 '#qrbox details.qrfold summary{color:#666;font-size:12px;cursor:pointer;text-align:center}',
 '.diagdetails summary{color:var(--muted);font-size:12px;cursor:pointer;padding:2px 0}',
@@ -10331,13 +10339,15 @@ function renderPanelHtml() {
 "<div class=\"accthead\"><div class=\"acctitle\" id=\"acctitle\">华为渠道服</div>",
 "<button class=\"btn icon\" id=\"verifyBtn\" title=\"检测续期\">↻</button>",
 "<button class=\"btn primary\" id=\"addBtn\">+ 添加账号</button></div>",
-"<div id=\"channels\"></div>",
+"<div id=\"channels\"></div></div>",
+"<div class=\"loginmodal\" id=\"loginModal\"><div class=\"loginmodal-card\">",
+"<div class=\"loginmodal-head\"><span id=\"loginModalTitle\">登录</span>",
+"<button class=\"btn modalclose\" id=\"qrClose\">关闭</button></div>",
 "<div id=\"loginarea\"></div><div id=\"qrbox\">",
-"<div class=\"qrhead\"><span>扫码登录</span><button class=\"btn qrclose\" id=\"qrClose\">关闭</button></div>",
 "<div id=\"qrsvg\"></div><div class=\"qrtext\" id=\"qrtext\"></div>",
 "<details class=\"qrfold\" id=\"qrfold\" style=\"display:none\"><summary>二维码原文</summary>",
 "<div class=\"qrtext\" id=\"qrraw\"></div></details></div>",
-"<div id=\"loginmsg\"></div></div>",
+"<div id=\"loginmsg\"></div></div></div>",
 "<div class=\"card\"><h2>自检诊断</h2>",
 "<details class=\"diagdetails\"><summary>展开诊断详情</summary>",
 "<div class=\"diag\" id=\"diag\">加载中</div></details>",
@@ -10392,7 +10402,10 @@ function renderPanelHtml() {
 '"myapp:wechat":"微信无账号密码网页登录，官方扫码页即二维码，只能扫码"};',
 'function loginNoteFor(id,entry){return LOGIN_NOTES[id+(entry?":"+entry:"")]||LOGIN_NOTES[id]||""}',
 'function loginMethodsFor(id,entry){return LOGIN_METHODS[id+(entry?":"+entry:"")]||LOGIN_METHODS[id]||[]}',
-'function clearLoginState(){stopPoll();if(typeof hideOppoCaptcha==="function")hideOppoCaptcha();if(typeof closeOppoVerify==="function")closeOppoVerify();oppoStepBusy=false;if(loginChannel)api("/api/login/cancel",{channel:loginChannel}).catch(function(){});loginChannel=null;loginEntry=null;loginSession=null;loginMethod=null;',
+'function openLoginModal(title){var m=$("loginModal");if(title)$("loginModalTitle").textContent=title;m.className="loginmodal open";m.style.display="flex"}',
+'function hideLoginModal(){var m=$("loginModal");m.className="loginmodal";m.style.display="none"}',
+'function closeLoginModal(){clearLoginState();toast("已关闭登录")}',
+'function clearLoginState(){stopPoll();hideLoginModal();if(typeof hideOppoCaptcha==="function")hideOppoCaptcha();if(typeof closeOppoVerify==="function")closeOppoVerify();oppoStepBusy=false;if(loginChannel)api("/api/login/cancel",{channel:loginChannel}).catch(function(){});loginChannel=null;loginEntry=null;loginSession=null;loginMethod=null;',
 '$("qrbox").style.display="none";$("qrsvg").innerHTML="";$("qrtext").textContent="";',
 '$("qrraw").textContent="";$("qrfold").style.display="none";showLogin("");loginMsg("")}',
 'function maskTail(v){v=String(v);return v.length<=4?"****":"****"+v.slice(-4)}',
@@ -10595,7 +10608,8 @@ function renderPanelHtml() {
 'function loginMsg(t){$("loginmsg").textContent=t||""}',
 'function startLogin(channel,entry,method){',
 'stopPoll();loginChannel=channel;loginEntry=entry||null;loginSession=null;loginMethod=method||null;viewChannel=channel;viewPicked=true;',
-'$("qrbox").style.display="none";$("qrfold").style.display="none";showLogin("");',
+'$("qrbox").style.display="none";$("qrfold").style.display="none";$("qrsvg").innerHTML="";$("qrtext").textContent="";$("qrraw").textContent="";showLogin("");',
+'openLoginModal(chanLabel(channel,entry)+"登录");',
 'loginMsg("正在发起登录…");',
 'var ch=chan(channel);',
 'if(channel==="myapp"&&entry){doStart(channel,{entry:entry});return}',
@@ -10681,7 +10695,7 @@ function renderPanelHtml() {
 '$("qrbox").style.display="none";hideOppoCaptcha();',
 'showLogin("<div class=\\"form\\"><div id=\\"oppoCapBox\\" style=\\"background:#fff;border-radius:12px;padding:10px;margin:10px auto;width:300px;max-width:100%\\">"+',
 '"<div style=\\"padding:40px 0;color:#6b7280;font-size:13px;text-align:center\\">正在加载 OPPO 安全滑块...</div></div></div>");',
-'loginMsg(r.message||"OPPO 触发安全校验，请完成下方滑块验证");',
+'loginMsg(r.message||"OPPO 触发安全校验，请完成滑块验证");',
 'loadOppoDx(d).then(function(){if(loginChannel!=="oppo")return;var cb=$("oppoCapBox");if(!cb)return;cb.innerHTML="";',
 'var host=document.createElement("div");cb.appendChild(host);',
 'window._dx.Captcha(host,{appId:aid,language:"zh_CN",width:Math.min(280,Math.max(220,(cb.clientWidth||300)-20)),',
@@ -10760,18 +10774,18 @@ function renderPanelHtml() {
 'if(wantQr){$("qrbox").style.display="block";$("qrtext").textContent="";',
 '$("qrfold").style.display="none";$("qrraw").textContent="";',
 'try{$("qrsvg").innerHTML=qrSvg(r.qrText,220);qrOk=true}catch(e){$("qrsvg").innerHTML="";',
-'$("qrtext").textContent=r.url?"二维码生成失败，请用下方网页登录":"二维码生成失败，请重新添加账号";',
+'$("qrtext").textContent=r.url?"二维码生成失败，请用网页登录":"二维码生成失败，请重新添加账号";',
 '$("qrraw").textContent=r.qrText;$("qrfold").style.display="block"}}',
 'else $("qrbox").style.display="none";',
 'if(r.url&&(wantUrl||!qrOk||r.urlSamePage))showLogin("<div class=\\"form\\"><a href=\\""+esc(r.url)+"\\""+((r.url.indexOf("http")===0&&!r.urlSamePage)?" target=\\"_blank\\"":"")+">"+',
 '"<button class=\\"btn"+(wantUrl?" primary":"")+"\\" style=\\"width:100%\\">"+esc(r.urlLabel||"网页登录")+"</button></a></div>");',
-'loginMsg(loginMethod==="web"||loginMethod==="app"?"点下方按钮完成登录，完成后切回本页前台等待确认，不要关闭本页":',
+'loginMsg(loginMethod==="web"||loginMethod==="app"?"点按钮完成登录，完成后切回本页前台等待确认，不要关闭本页":',
 'loginMethod==="qr"?(r.message||"用对应 App 扫码确认。保持本页在前台等待，不要切到后台。"):',
 '$("qrraw").textContent?"二维码没生成出来，可展开原文复制，或用网页登录。保持本页在前台等待。":',
 '(r.message||"用对应 App 扫码确认。保持本页在前台等待，不要切到后台。"))}',
 'else if(r.url){showLogin("<div class=\\"form\\"><a href=\\""+esc(r.url)+"\\">"+',
 '"<button class=\\"btn primary\\" style=\\"width:100%\\">"+esc(r.urlLabel||"网页登录")+"</button></a></div>");',
-'loginMsg(r.message||"点下方按钮在官方页面登录，完成后自动回到本页。")}',
+'loginMsg(r.message||"点按钮在官方页面登录，完成后自动回到本页。")}',
 'else loginMsg(r.message||"等待确认…");',
 'if(r.subAccounts&&r.subAccounts.length){',
 'showLogin("<div class=\\"form\\">"+r.subAccounts.map(function(s,i){',
@@ -10796,10 +10810,8 @@ function renderPanelHtml() {
 '.then(function(r){if(r.payload)state=r.payload;render();',
 'toast(r.verifyStatus==="valid"?(r.message||"凭证有效"):r.verifyStatus==="expired"?"凭证已过期，请重新登录":',
 'r.verifyStatus==="network_error"?"网络异常，稍后重试":(r.error||"检测失败"))})};',
-'$("qrClose").onclick=function(){stopPoll();',
-'if(loginChannel)api("/api/login/cancel",{channel:loginChannel}).catch(function(){});',
-'$("qrbox").style.display="none";showLogin("");',
-'loginMsg("已关闭二维码")};',
+'$("qrClose").onclick=function(){closeLoginModal()};',
+'$("loginModal").onclick=function(ev){if(ev.target===$("loginModal"))closeLoginModal()};',
 '$("rememberBtn").onclick=function(){',
 'api("/api/settings",{rememberQr:!state.settings.rememberQr})',
 '.then(function(r){state=r;render()})};',
