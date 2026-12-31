@@ -1159,3 +1159,36 @@ r2 代码加固（构建标识 1.10.0-r2，查询串 `?v=1.10.0-r2`，
 uid 本地应答，真实 uid 透传留痕不变）；面板诊断新增
 MPay 命中超过 10 分钟未进脚本提示与 pending 说明。
 真机待按重导入步骤复验，未实测不声称已修复。
+
+### 27. 1.11.0 打开游戏跟随 + 自检修复向导 + 脱敏诊断导出
+
+打开游戏：面板启动行与登录成功页的打开按钮跟随当前切换
+游戏，按钮文案带游戏名，href 为该游戏 appScheme + "://"。
+六游戏 scheme 照原版 v2.2.0（6bc16d6）GAMES.app_scheme
+逐个核对，含第一个光·遇 ma75 与第六个实况足球 ma78，
+六个均有 scheme；若某游戏无可靠 scheme，按钮禁用并注明
+无可靠打开方式、请手动打开，不做假按钮。
+
+自检修复向导：基于 statusPayload 扩展字段（platformLabel、
+expectedRules、mitmHosts、activeCredential）与既有诊断
+（bridge、lastRewrite、lastMpayDiag、渠道 diag）逐项判定：
+构建版本、规则条数/平台、MITM 覆盖、桥就绪、生效账号、
+凭证有效期/续期（valid/expired/network_error/未检测）、
+最近改写（无命中或超过 10 分钟判游戏请求未进脚本）。
+规则条数与 MITM 覆盖面板无法直接读取代理 App 配置，
+如实标无法自动确认并给手动确认动作；异常标红并按
+Stash/Loon/小火箭/ProxyPin 分别给删旧重导入链接、刷新
+订阅、重新启用账号、重新扫码、检测续期等修复动作，
+正常项绿色对勾。不动登录核心。
+
+脱敏诊断导出：预览与一键复制共用 diagExportText，
+先拼诊断详情与向导项，再经 redactDiagText 抹除：
+手机号保留前三后四，uid/user_id/sdkuid/openid/account_id/
+device_id/uuid/token/access_token/refresh_token/session/
+cookie/atk/rtk/service_token/union_token/open_token/
+access_key/password/secret/authorization 等键值只留尾号，
+Bearer、URL 查询敏感参数、UUID、32 位以上长串、9 位以上
+纯数字均星号化。复制前预览区展示脱敏后全文。
+构建标识 1.11.0，查询串 `?v=1.11.0`，四平台规则同步，
+ProxyPin 纯内嵌重新生成无 remoteUrl。真机待验证，未实测
+不声称可用。
