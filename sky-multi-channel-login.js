@@ -15,7 +15,7 @@
 "use strict";
 
 var VERSION = "1.11.0";
-var BUILD = "1.11.0"; // 构建标识，面板自检显示，确认是否拉到新脚本
+var BUILD = "1.11.0-r1"; // 构建标识，面板自检显示，确认是否拉到新脚本
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
@@ -10320,7 +10320,6 @@ function renderPanelHtml() {
 '.wizitem .wtitle{font-weight:600}.wizitem.ok .wtitle{color:var(--accent)}',
 '.wizitem.bad .wtitle{color:var(--danger)}',
 '.wizitem .wfix{color:var(--muted);font-size:12px;margin-top:2px;white-space:pre-wrap;word-break:break-all}',
-'#diagPreview{width:100%;min-height:140px;margin-top:8px;background:var(--soft);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px;font:11px ui-monospace,monospace;display:none}',
 'a.openapp.disabled{background:var(--soft);color:var(--muted);pointer-events:none}',
 '</style></head><body>',
 "<div class=\"topbar\"><div><h1>Sky Multi-Channel Login</h1>",
@@ -10353,9 +10352,7 @@ function renderPanelHtml() {
 "<div class=\"card\"><h2>自检修复向导</h2><div class=\"wiz\" id=\"wizard\">加载中</div>",
 "<details class=\"diagdetails\"><summary>展开诊断详情</summary>",
 "<div class=\"diag\" id=\"diag\">加载中</div></details>",
-"<textarea id=\"diagPreview\" readonly></textarea>",
-"<div style=\"margin-top:8px\"><button class=\"btn\" id=\"previewDiag\">预览脱敏诊断</button> ",
-"<button class=\"btn primary\" id=\"copyDiag\">复制脱敏诊断</button> ",
+"<div style=\"margin-top:8px\"><button class=\"btn primary\" id=\"copyDiag\">复制诊断详情</button> ",
 "<button class=\"btn\" id=\"refreshBtn\">刷新</button></div></div>",
 '<div class="foot">切换账号或模式后，需在游戏内重新登录或重开游戏才会生效<br>',
 'Sky Multi-Channel Login v' + VERSION + ' · 凭证只保存在本机<br>',
@@ -10437,7 +10434,7 @@ function renderPanelHtml() {
 'return items}',
 'function renderWizard(){var el=$("wizard");if(!el)return;el.innerHTML=buildWizard().map(function(it){',
 'var mark=it.st==="ok"?"✓ ":it.st==="bad"?"✗ ":"? ";',
-'return "<div class=\\"wizitem "+it.st+"\\"><div class=\\"wtitle\\">"+mark+esc(it.t)+"</div>"+(it.detail?"<div class=\\"wfix\\">"+esc(it.detail)+"</div>":"")+(it.fix?"<div class=\\"wfix\\">修复："+esc(it.fix)+"</div>":"")+"</div>"}).join("")}',
+'return "<div class=\\"wizitem "+it.st+"\\"><div class=\\"wtitle\\">"+mark+esc(it.t)+"</div>"+(it.detail?"<div class=\\"wfix\\">"+esc(redactDiagText(it.detail))+"</div>":"")+(it.fix?"<div class=\\"wfix\\">修复："+esc(redactDiagText(it.fix))+"</div>":"")+"</div>"}).join("")}',
 'function maskTail(v){v=String(v);return v.length<=4?"****":"****"+v.slice(-4)}',
 'function redactDiagText(t){var out=String(t||"");',
 'out=out.replace(/1[3-9]\\d{9}/g,function(m){return m.slice(0,3)+"****"+m.slice(-4)});',
@@ -10545,7 +10542,7 @@ function renderPanelHtml() {
 'if(Date.now()-md.at>600000)lines.push("提示：MPay 最近命中已超过 10 分钟；若刚打开游戏或选二维码后仍是旧时间，说明游戏请求未进脚本。Loon 请删除旧插件后从固定链接重新导入并启用，确认 MITM/脚本/重写开关开启，再看 Loon 请求日志里 service.mkey.163.com 与 mgbsdk.matrix.netease.com 是否出现、是否被直连绕过或被其他插件抢先");',
 'if(md.uniSauthResult)lines.push("uni_sauth "+md.uniSauthResult+" · 模式 "+(md.uniSauthMode||"-")+(md.uniSauthReason?" · "+md.uniSauthReason:"")+(md.uniSauthVia?" · "+(md.uniSauthVia==="auto_first"?"打开游戏自动注入":"扫码桥注入"):"")+(md.uniSauthTsAgeSec!=null?" · 时间戳年龄 "+md.uniSauthTsAgeSec+"s":"")+(md.uniSauthCount?" · 第"+md.uniSauthCount+"次":"")+(md.uniSauthPrepareMs!=null?" · prepare "+md.uniSauthPrepareMs+"ms/"+(md.uniSauthPrepareAttempts||1)+"次尝试":"")+(md.warmupStage?" · 预热 "+md.warmupStage:""));',
 'if(md.ppStore||md.ppAdapterError||md.ppCoreError||md.ppCoreTimeout)lines.push("ProxyPin 存储 "+(md.ppStore||"-")+(md.ppStoreError?" ("+md.ppStoreError+")":"")+(md.ppStoreFlushError?" · 落盘失败 "+md.ppStoreFlushError:"")+(md.ppAdapterError?" · 适配层异常 "+md.ppAdapterError:"")+(md.ppCoreError?" · 核心异常 "+md.ppCoreError:"")+(md.ppCoreTimeout?" · 核心超时 "+md.ppCoreTimeout:""))}',
-'$("diag").textContent=lines.join("\\n");renderWizard();',
+'$("diag").textContent=redactDiagText(lines.join("\\n"));renderWizard();',
 'bind()}',
 'function setMode(mode){api("/api/mode",{mode:mode})',
 '.then(function(r){state=r;render();toast("已切换模式")})}',
@@ -10849,10 +10846,9 @@ function renderPanelHtml() {
 'api("/api/settings",{rememberQr:!state.settings.rememberQr})',
 '.then(function(r){state=r;render()})};',
 '$("refreshBtn").onclick=function(){load()};',
-'$("previewDiag").onclick=function(){var pv=$("diagPreview");pv.value=diagExportText();pv.style.display="block";toast("已生成脱敏预览")};',
-'$("copyDiag").onclick=function(){var t=diagExportText();var pv=$("diagPreview");pv.value=t;pv.style.display="block";',
-'if(navigator.clipboard)navigator.clipboard.writeText(t).then(function(){toast("已复制脱敏诊断")});',
-'else{pv.select();toast("已生成预览，请手动复制") }};',
+'$("copyDiag").onclick=function(){var t=diagExportText();',
+'if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(function(){toast("已复制诊断详情（已自动脱敏）")}).catch(function(){toast("复制失败，请展开诊断详情手动复制")});',
+'else toast("复制失败，请展开诊断详情手动复制")};',
 'var checkingUpdate=false;',
 'function cmpVer(a,b){var pa=String(a||"").split("."),pb=String(b||"").split(".");',
 'for(var i=0;i<Math.max(pa.length,pb.length);i++){',

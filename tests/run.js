@@ -2236,7 +2236,7 @@ function m233SeedStore(extra) {
     const statusPayload = JSON.parse(statusResp.body);
     check("ProxyPin 状态接口平台标识",
       statusPayload.ok && statusPayload.platform === "proxypin" &&
-      statusPayload.build === "1.11.0");
+      statusPayload.build === "1.11.0-r1");
     const settingsReq = { method: "POST", host: "beisuye.github.io",
       path: "/sky-multi-channel-login/api/settings", queries: {},
       headers: { "Content-Type": "application/json" },
@@ -2290,7 +2290,7 @@ function m233SeedStore(extra) {
         "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js") &&
       !("remoteUrl" in ppRule) && ppRule.name.includes("1.11.0") &&
       ppRule.script === SCRIPT && ppRule.script.includes('var VERSION = "1.11.0"') &&
-      ppRule.script.includes('var BUILD = "1.11.0"') && ppRule.name.includes("1.11.0"));
+      ppRule.script.includes('var BUILD = "1.11.0-r1"') && ppRule.name.includes("1.11.0"));
     const ppRe = new RegExp(ppRule.url.replace(/\*/g, ".*"));
     check("ProxyPin 单条宽正则目标覆盖全且非目标不匹配",
       ["https://beisuye.github.io/sky-multi-channel-login",
@@ -2828,7 +2828,7 @@ function m233SeedStore(extra) {
       vinfo.version === "1.11.0" && !!vinfo.summary &&
       Array.isArray(vinfo.changelog) && vinfo.changelog.length >= 5 &&
       SCRIPT.includes('var VERSION = "1.11.0"') &&
-      SCRIPT.includes('var BUILD = "1.11.0"') &&
+      SCRIPT.includes('var BUILD = "1.11.0-r1"') &&
       vinfo.summary.includes("1.11.0") &&
       readme.includes("当前版本 **1.11.0**") && readme.includes("1.10.0-r1") &&
       spec.includes("26.6 1.10.0-r1") && readme.includes("1.10.0") &&
@@ -3373,11 +3373,11 @@ function m233SeedStore(extra) {
       .filter(l => l.includes("sky-mpay-game-user"))[0] || "";
     const guSgLine = sgR1.split("\n")
       .filter(l => l.startsWith("sky-mpay-game-user"))[0] || "";
-    check("game-user 规则不要求 body 且查询串 1.11.0",
+    check("game-user 规则不要求 body 且查询串 1.11.0-r1",
       !guPluginLine.includes("requires-body") &&
       guSgLine.includes("requires-body=0") &&
-      ovR1.includes("?v=1.11.0") &&
-      SCRIPT.includes('var BUILD = "1.11.0"') &&
+      ovR1.includes("?v=1.11.0-r1") &&
+      SCRIPT.includes('var BUILD = "1.11.0-r1"') &&
       SCRIPT.includes("本地账号校验"));
   }
 
@@ -3451,7 +3451,7 @@ function m233SeedStore(extra) {
   }
 
 
-  console.log("== 1.11.0 打开游戏跟随/向导/脱敏 ==");
+  console.log("== 1.11.0-r1 打开游戏跟随/向导/诊断自动脱敏 ==");
   {
     // 六游戏 scheme 与原版 v2.2.0 app_scheme 一致（含第一个与第六个）
     const schemes = {
@@ -3489,7 +3489,7 @@ function m233SeedStore(extra) {
     const names111 = { ma75: "光·遇", g66: "明日之后", h55: "第五人格",
       g37: "阴阳师", u5: "蛋仔派对", ma78: "实况足球" };
     const server111 = {
-      version: "1.11.0", build: "1.11.0", platform: "loon",
+      version: "1.11.0", build: "1.11.0-r1", platform: "loon",
       platformLabel: "Loon", expectedRules: 16,
       mitmHosts: ["mgbsdk.matrix.netease.com", "service.mkey.163.com"],
       activeGame: "ma75", activeMode: "huawei",
@@ -3507,7 +3507,16 @@ function m233SeedStore(extra) {
       channels: [
         { id: "ios", name: "官服 iOS", kind: "official", accounts: [] },
         { id: "official", name: "官服安卓", kind: "official", accounts: [] },
-        { id: "huawei", name: "华为", kind: "channel", accounts: [
+        { id: "huawei", name: "华为", kind: "channel",
+          diag: { at: Date.now(), ok: false, stage: "prepare",
+            detail: "uid=123456789012 phone 13800138000 " +
+              "token=SECRETTOKEN123456 session=SESSIONCOOKIE123 " +
+              "cookie=abc123456789 access_token=ATSECRET123456789 " +
+              "refresh_token=RTSECRET123456789 " +
+              "uuid=123e4567-e89b-12d3-a456-426614174000 " +
+              "url https://x.invalid/cb?token=URLSECRET123&uid=999988887777 " +
+              "Bearer BEARERSECRET123456 long ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" },
+          accounts: [
           { id: "huawei:u1", uid: "13800138000", nick: "号一",
             selected: true, updatedAt: 1, verifyStatus: "expired" }] }
       ]
@@ -3593,29 +3602,26 @@ function m233SeedStore(extra) {
     check("切回光·遇打开按钮跟随第一个游戏",
       els111.openApp.href === schemes.ma75 + "://" &&
       els111.openApp.textContent === "打开光·遇 ↗");
-    // 脱敏：注入敏感样本到诊断后预览与复制
-    els111.diag.textContent =
-      "uid=123456789012 phone 13800138000 token=SECRETTOKEN123456 " +
-      "cookie=SESSIONCOOKIE123 session=abc123456789 " +
-      "access_token=ATSECRET123456789 refresh_token=RTSECRET123456789 " +
-      "uuid=123e4567-e89b-12d3-a456-426614174000 " +
-      "url https://x.invalid/cb?token=URLSECRET123&uid=999988887777 " +
-      "Bearer BEARERSECRET123456 long ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    els111.previewDiag.onclick();
-    await tick111();
-    const preview111 = els111.diagPreview.value;
-    els111.copyDiag.onclick();
-    await tick111();
+    // 诊断详情自动生成即脱敏：无预览入口，展示与复制均不含敏感原文
     const secrets111 = ["123456789012", "13800138000", "SECRETTOKEN123456",
       "SESSIONCOOKIE123", "abc123456789", "ATSECRET123456789",
       "RTSECRET123456789", "123e4567-e89b-12d3-a456-426614174000",
       "URLSECRET123", "999988887777", "BEARERSECRET123456",
       "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"];
-    check("脱敏诊断预览与复制抹除敏感原文",
-      preview111.length > 0 && copied111 === preview111 &&
-      secrets111.every(x => !preview111.includes(x)) &&
-      preview111.includes("****") &&
-      els111.diagPreview.style.display === "block");
+    check("面板无预览脱敏诊断/预览页入口、向导与打开按钮保留",
+      !SCRIPT.includes("预览脱敏诊断") && !SCRIPT.includes("diagPreview") &&
+      !SCRIPT.includes("previewDiag") && !html111.includes("预览脱敏诊断") &&
+      html111.includes("自检修复向导") && html111.includes("复制诊断详情") &&
+      SCRIPT.includes('var BUILD = "1.11.0-r1"'));
+    const diag111 = els111.diag.textContent;
+    els111.copyDiag.onclick();
+    await tick111();
+    check("诊断详情自动生成脱敏且复制同为脱敏文本",
+      diag111.length > 0 && diag111.includes("****") &&
+      secrets111.every(x => !diag111.includes(x)) &&
+      copied111.length > 0 && copied111.includes(diag111) &&
+      secrets111.every(x => !copied111.includes(x)) &&
+      copied111.includes("[向导]"));
   }
 
   console.log("\n通过 " + passed + " / " + (passed + failed));
