@@ -15,7 +15,7 @@
 "use strict";
 
 var VERSION = "1.10.0";
-var BUILD = "1.10.0-r1"; // 构建标识，面板自检显示，确认是否拉到新脚本
+var BUILD = "1.10.0-r2"; // 构建标识，面板自检显示，确认是否拉到新脚本
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
@@ -10470,6 +10470,7 @@ function renderPanelHtml() {
 '$("rememberRow").style.display=isChannel?"none":"";',
 'var lines=["版本 "+state.version+" ("+(state.build||"旧脚本无构建标识")+") · 游戏 "+(state.game?state.game.name:state.activeGame)+" · 模式 "+state.activeMode+" · 平台 "+(state.platform||"-")];',
 'if(state.bridge)lines.push("桥就绪 "+yn(state.bridge.ready)+" · 生效账号 "+yn(state.bridge.hasAccount)+" · pending 武装 "+yn(state.bridge.pendingArmed)+(state.bridge.reason?" · "+state.bridge.reason:""));',
+'lines.push("pending 说明：自动秒登不依赖 pending；pending 只在游戏选二维码 create_login 后武装");',
 'if(state.lastRewrite)lines.push("最近改写 "+fmtTime(state.lastRewrite.at)+" "+',
 'state.lastRewrite.mode+" "+state.lastRewrite.result+" "+(state.lastRewrite.reason||""));',
 'state.channels.forEach(function(c){if(c.diag)lines.push(c.name+" "+fmtTime(c.diag.at)+" "+',
@@ -10483,6 +10484,7 @@ function renderPanelHtml() {
 'lines.push("exchange "+(md.exchangeVia||"-")+" · uni_sauth 签名 "+(md.uniSauthSign||"-")+',
 '(md.uniSauthBackfill?" · 回填 "+md.uniSauthBackfill:""));',
 'if(md.reason)lines.push("未确认原因："+md.reason);',
+'if(Date.now()-md.at>600000)lines.push("提示：MPay 最近命中已超过 10 分钟；若刚打开游戏或选二维码后仍是旧时间，说明游戏请求未进脚本。Loon 请删除旧插件后从固定链接重新导入并启用，确认 MITM/脚本/重写开关开启，再看 Loon 请求日志里 service.mkey.163.com 与 mgbsdk.matrix.netease.com 是否出现、是否被直连绕过或被其他插件抢先");',
 'if(md.uniSauthResult)lines.push("uni_sauth "+md.uniSauthResult+" · 模式 "+(md.uniSauthMode||"-")+(md.uniSauthReason?" · "+md.uniSauthReason:"")+(md.uniSauthVia?" · "+(md.uniSauthVia==="auto_first"?"打开游戏自动注入":"扫码桥注入"):"")+(md.uniSauthTsAgeSec!=null?" · 时间戳年龄 "+md.uniSauthTsAgeSec+"s":"")+(md.uniSauthCount?" · 第"+md.uniSauthCount+"次":"")+(md.uniSauthPrepareMs!=null?" · prepare "+md.uniSauthPrepareMs+"ms/"+(md.uniSauthPrepareAttempts||1)+"次尝试":"")+(md.warmupStage?" · 预热 "+md.warmupStage:""));',
 'if(md.ppStore||md.ppAdapterError||md.ppCoreError||md.ppCoreTimeout)lines.push("ProxyPin 存储 "+(md.ppStore||"-")+(md.ppStoreError?" ("+md.ppStoreError+")":"")+(md.ppStoreFlushError?" · 落盘失败 "+md.ppStoreFlushError:"")+(md.ppAdapterError?" · 适配层异常 "+md.ppAdapterError:"")+(md.ppCoreError?" · 核心异常 "+md.ppCoreError:"")+(md.ppCoreTimeout?" · 核心超时 "+md.ppCoreTimeout:""))}',
 '$("diag").textContent=lines.join("\\n");',
@@ -12027,7 +12029,7 @@ function main() {
       else $done({});
       return;
     }
-    m = path.match(/^\/mpay\/games\/([^\/?#]+)\/devices\/[^\/?#]+\/users\/([^\/?#]+)(?:\/(info|user_center|logout))?$/i);
+    m = path.match(/^\/mpay\/games\/([^\/?#]+)\/devices\/[^\/?#]+\/users\/([^\/?#]+)(?:\/([^\/?#]+))?(?:\/.*)?$/i);
     if (m) {
       if (scriptType === "request") {
         handleMpayGameUserRequest(req, urlInfo, m[1], m[2], m[3] || "");

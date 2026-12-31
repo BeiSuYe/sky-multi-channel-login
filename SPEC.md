@@ -1,7 +1,7 @@
 # Sky Multi-Channel Login 机制拆解与架构规格
 
 > 网易多游戏多渠道登入器（自研净室重写版）规格书
-> 当前发布版本：1.10.0，构建标识 1.10.0-r1（以仓库根目录 `version.json` 为准；脚本 `VERSION`、三平台规则文件版本与脚本 URL 查询串、README 版本行与更新记录须同值。版本号只在大改动时升级，小修改不升版；本文档修订本身不升版本号）
+> 当前发布版本：1.10.0，构建标识 1.10.0-r2（以仓库根目录 `version.json` 为准；脚本 `VERSION`、三平台规则文件版本与脚本 URL 查询串、README 版本行与更新记录须同值。版本号只在大改动时升级，小修改不升版；本文档修订本身不升版本号）
 > 形态：Stash（.stoverride）/ Loon（.plugin）/ Shadowrocket（.sgmodule）/ ProxyPin（.proxypin.json）四平台共用同一份脚本 `sky-multi-channel-login.js`，核心登录逻辑不分叉，平台差异收敛在脚本适配层；控制台唯一入口 https://beisuye.github.io/sky-multi-channel-login/ ；不越狱、不改 IPA、不重签名。
 > 托管：公开仓库 `BeiSuYe/sky-multi-channel-login` 与 GitHub Pages 同域托管面板 `index.html`、脚本、三平台规则文件与 `version.json`；私有备份仓库同步备份，不作为对外分发入口。用户导入一次后经订阅刷新自动拉取脚本更新，面板「检查更新」为手动触发（见 3.3、8.3、20.6）。
 
@@ -1125,3 +1125,37 @@ exchange/users/uni_sauth 首请求/桥接身份迁移）与
 1.10.0-r1 后杀后台重开不点二维码直接秒登；若仍失败看
 自检诊断的本地账号校验、MPay 阶段、uuid 武装/query
 确认、exchange 与 uni_sauth 行。未实测不声称已修复。
+
+
+### 26.7 1.10.0-r2 Loon 真机续查（小改不升版）
+
+真机证据（Loon）：版本 1.10.0-r1、光遇 huawei、桥就绪、
+生效账号是、pending 否；MPay 最近命中停在 12/28 19:57
+users_request 旧记录，华为凭证当天有效且已续期；打开游戏
+弹登录页、选二维码仍登不了。判定：游戏请求未进脚本
+（login_methods/create_login/query/exchange/users/uni_sauth
+任一命中都会刷新诊断，旧时间即无命中），pending 未武装
+是结果不是原因——自动秒登链不武装 pending，pending 只在
+选二维码 create_login 响应后武装、query 确认、exchange
+消费。面板显示新构建标识只证明脚本文件拉新（同 URL 内容
+更新后旧插件规则也会拉到新脚本），不证明插件规则已更新。
+
+静态核对：Loon 16 条规则逐条与原版 v2.2.0 插件对照，
+游戏侧 pattern（uni_sauth/login_methods/config/create_login/
+query/exchange/users/devices-users）与 MITM 11 域名与原版
+一致（我方多 beisuye.github.io 面板域与 argument 平台标识，
+devices 尾部锚定略严于原版）；GET 无 body 规则不要求 body。
+因此主因在 Loon 侧配置/操作层：插件规则未实际更新、
+MITM 域名未覆盖、流量被 bypass/直连绕过、或其他插件
+抢先命中（Loon 脚本首个命中）。确切操作与请求日志排查
+口径见 README Loon 配置第 4/5 条：删旧插件从固定链接
+重导入、确认 16 条与 MITM 域名、三开关与证书、重连 Loon、
+杀游戏后台重开；日志查 service.mkey.163.com 与
+mgbsdk.matrix.netease.com 有无记录/策略/脚本命中。
+
+r2 代码加固（构建标识 1.10.0-r2，查询串 `?v=1.10.0-r2`，
+四平台同步，ProxyPin 纯内嵌重新生成）：devices/users
+规则与脚本分发放宽任意子路径/尾斜杠（仅桥/旧随机/保存
+uid 本地应答，真实 uid 透传留痕不变）；面板诊断新增
+MPay 命中超过 10 分钟未进脚本提示与 pending 说明。
+真机待按重导入步骤复验，未实测不声称已修复。

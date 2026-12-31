@@ -2007,9 +2007,9 @@ function m233SeedStore(extra) {
       matches.length === 16 &&
       names.filter(n => n === "sky-multi-channel-login").length >= 16 &&
       !/^\s{6}script:/m.test(ov));
-    check("覆写版本 1.10.0、同域脚本地址带 ?v=1.10.0-r1 防缓存、interval 3600 与面板 query 入口",
+    check("覆写版本 1.10.0、同域脚本地址带 ?v=1.10.0-r2 防缓存、interval 3600 与面板 query 入口",
       ov.includes("version: 1.10.0") &&
-      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.10.0-r1") &&
+      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.10.0-r2") &&
       !ov.includes("raw.githubusercontent") &&
       ov.includes("interval: 3600") && !ov.includes("interval: 21600") &&
       !ov.includes("muse.ai") && ov.includes("(?:/?(?:\\?.*)?|/(?:api|kuaishou/callback)/.*)?$") &&
@@ -2041,18 +2041,18 @@ function m233SeedStore(extra) {
       !re.test("https://sky-multi-channel-login.com/") &&
       !re.test("https://sky-multi-channel-login.com/api/status") &&
       !re.test(base + "/sky-multi-channel-login.js") &&
-      !re.test(base + "/sky-multi-channel-login.js?v=1.10.0-r1") &&
+      !re.test(base + "/sky-multi-channel-login.js?v=1.10.0-r2") &&
       !re.test(base + "/sky-multi-channel-login.stoverride") &&
       !re.test(base + "/sky-multi-channel-login.plugin") &&
       !re.test(base + "/sky-multi-channel-login.sgmodule") &&
       !re.test(base + "/README.md") && !re.test(base + "/index.html"));
     // 脚本内判定双保险：旧规则误送静态文件进来也直接放行
     const dl = await runScenario({ request: {
-      url: base + "/sky-multi-channel-login.js?v=1.10.0-r1", method: "GET", headers: {} } });
+      url: base + "/sky-multi-channel-login.js?v=1.10.0-r2", method: "GET", headers: {} } });
     check("同域带 ?v= 脚本下载请求脚本内放行",
       Object.keys(dl.result).length === 0);
-    check("带 ?v=1.10.0-r1 脚本地址面板正则与 isPanelRequest 均不拦截",
-      !re.test(base + "/sky-multi-channel-login.js?v=1.10.0-r1") &&
+    check("带 ?v=1.10.0-r2 脚本地址面板正则与 isPanelRequest 均不拦截",
+      !re.test(base + "/sky-multi-channel-login.js?v=1.10.0-r2") &&
       Object.keys(dl.result).length === 0 &&
       SCRIPT.includes('var VERSION = "1.10.0"') &&
       !SCRIPT.includes("axing" + "817") && !SCRIPT.includes("AXING" + "817"));
@@ -2149,16 +2149,16 @@ function m233SeedStore(extra) {
     const ovMatches = [...ov2.matchAll(/- match: (.+)/g)].map(m => m[1].trim());
     const pluginRules = plugin.split("\n").filter(l => l.startsWith("http-"));
     const srRules = sgmod.split("\n").filter(l => l.startsWith("sky-"));
-    check("Loon 插件 16 条规则与覆写对应、script-path 全带 ?v=1.10.0-r1-r1",
+    check("Loon 插件 16 条规则与覆写对应、script-path 全带 ?v=1.10.0-r2",
       pluginRules.length === 16 &&
       ovMatches.every(pat => plugin.includes(pat.replace(/\//g, "\\/"))) &&
       plugin.includes('argument="platform=loon"') &&
-      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.10\.0-r1/g) || []).length === 16 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
-    check("小火箭模块 16 条规则与覆写对应、script-path 全带 ?v=1.10.0-r1-r1",
+      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.10\.0-r2/g) || []).length === 16 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
+    check("小火箭模块 16 条规则与覆写对应、script-path 全带 ?v=1.10.0-r2",
       srRules.length === 16 &&
       ovMatches.every(pat => sgmod.includes("pattern=" + pat + ",")) &&
       sgmod.includes("argument=platform=shadowrocket") &&
-      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.10\.0-r1/g) || []).length === 16 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
+      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.10\.0-r2/g) || []).length === 16 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
     const hosts11 = [
       "mgbsdk.matrix.netease.com", "beisuye.github.io",
       "mgb-g37.unisdk.netease.com",
@@ -2236,7 +2236,7 @@ function m233SeedStore(extra) {
     const statusPayload = JSON.parse(statusResp.body);
     check("ProxyPin 状态接口平台标识",
       statusPayload.ok && statusPayload.platform === "proxypin" &&
-      statusPayload.build === "1.10.0-r1");
+      statusPayload.build === "1.10.0-r2");
     const settingsReq = { method: "POST", host: "beisuye.github.io",
       path: "/sky-multi-channel-login/api/settings", queries: {},
       headers: { "Content-Type": "application/json" },
@@ -2290,7 +2290,7 @@ function m233SeedStore(extra) {
         "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js") &&
       !("remoteUrl" in ppRule) && ppRule.name.includes("1.10.0") &&
       ppRule.script === SCRIPT && ppRule.script.includes('var VERSION = "1.10.0"') &&
-      ppRule.script.includes('var BUILD = "1.10.0-r1"') && ppRule.name.includes("1.10.0-r1"));
+      ppRule.script.includes('var BUILD = "1.10.0-r2"') && ppRule.name.includes("1.10.0-r2"));
     const ppRe = new RegExp(ppRule.url.replace(/\*/g, ".*"));
     check("ProxyPin 单条宽正则目标覆盖全且非目标不匹配",
       ["https://beisuye.github.io/sky-multi-channel-login",
@@ -2828,8 +2828,8 @@ function m233SeedStore(extra) {
       vinfo.version === "1.10.0" && !!vinfo.summary &&
       Array.isArray(vinfo.changelog) && vinfo.changelog.length >= 5 &&
       SCRIPT.includes('var VERSION = "1.10.0"') &&
-      SCRIPT.includes('var BUILD = "1.10.0-r1"') &&
-      vinfo.summary.includes("1.10.0-r1") &&
+      SCRIPT.includes('var BUILD = "1.10.0-r2"') &&
+      vinfo.summary.includes("1.10.0-r2") &&
       readme.includes("当前版本 **1.10.0**") && readme.includes("1.10.0-r1") &&
       spec.includes("26.6 1.10.0-r1") && readme.includes("1.10.0") &&
       spec.includes("1.10.0") && spec.includes("6bc16d6") &&
@@ -3373,12 +3373,81 @@ function m233SeedStore(extra) {
       .filter(l => l.includes("sky-mpay-game-user"))[0] || "";
     const guSgLine = sgR1.split("\n")
       .filter(l => l.startsWith("sky-mpay-game-user"))[0] || "";
-    check("r1 game-user 规则不要求 body 且查询串 r1",
+    check("r2 game-user 规则不要求 body 且查询串 r2",
       !guPluginLine.includes("requires-body") &&
       guSgLine.includes("requires-body=0") &&
-      ovR1.includes("?v=1.10.0-r1") &&
-      SCRIPT.includes('var BUILD = "1.10.0-r1"') &&
+      ovR1.includes("?v=1.10.0-r2") &&
+      SCRIPT.includes('var BUILD = "1.10.0-r2"') &&
       SCRIPT.includes("本地账号校验"));
+  }
+
+
+  console.log("== 1.10.0-r2 Loon 未进脚本续查 ==");
+  {
+    // Loon 16 条 pattern 逐条匹配真实请求形态样本
+    const pluginR2 = fs.readFileSync(path.join(__dirname, "..",
+      "sky-multi-channel-login.plugin"), "utf8");
+    const ruleLines = pluginR2.split("\n").filter(l => l.startsWith("http-"));
+    const pats = ruleLines.map(l => {
+      const m = l.match(/^http-(?:request|response) (\S+) script-path=/);
+      return { line: l, re: m ? new RegExp(m[1]) : null };
+    });
+    const samples = [
+      "https://beisuye.github.io/sky-multi-channel-login/",
+      "https://mgbsdk.matrix.netease.com/ma75/sdk/uni_sauth",
+      "https://mgbsdk.matrix.netease.com/ma75/sdk/uni_sauth",
+      "https://service.mkey.163.com/mpay/games/ma75/login_methods?jf_game_id=ma75",
+      "https://service.mkey.163.com/mpay/games/ma75/devices/dev1/users/9900112233445566/info?jf_game_id=ma75",
+      "https://service.mkey.163.com/mpay/api/qrcode/create_login?jf_game_id=ma75&cv=c3.15.0",
+      "https://service.mkey.163.com/mpay/api/qrcode/query?uuid=uuid-r2",
+      "https://service.mkey.163.com/mpay/api/users/login/qrcode/exchange_token?jf_game_id=ma75",
+      "https://service.mkey.163.com/mpay/api/users/login/qrcode/exchange_token?jf_game_id=ma75",
+      "https://service.mkey.163.com/mpay/api/users/9900112233445566/info?jf_game_id=ma75",
+      "https://m.4399api.com/openapi/oauth-callback.html?code=x",
+      "https://joint.vivo.com.cn/game-subaccount-login?x=1",
+      "https://muc.heytap.com/__oppo_bridge/callback",
+      "https://muc.heytap.com/oauth2/authorize?x=1",
+      "https://id.heytap.com/oauth2/authorize?x=1",
+      "https://open.kuaishou.com/oauth2/authorize?x=1"
+    ];
+    check("r2 Loon 16 条 pattern 匹配真实请求形态且 MITM 覆盖游戏域",
+      pats.length === 16 && samples.length === 16 &&
+      pats.every((x, i) => x.re && x.re.test(samples[i])) &&
+      pluginR2.includes("service.mkey.163.com") &&
+      pluginR2.includes("mgbsdk.matrix.netease.com") &&
+      (pluginR2.match(/\?v=1\.10\.0-r2/g) || []).length === 16);
+    // devices 子路径/尾斜杠形态也本地应答桥 uid，真实 uid 仍透传
+    const hwAcct2 = { huawei: [{ id: "huawei:user-1", uid: "user-1",
+      nick: "华为昵称", cred: { serviceToken: "st-12345678901234567890" },
+      updatedAt: 1 }] };
+    const guSub = await runScenario({ platform: "loon",
+      store: seedState({ activeMode: "huawei", accounts: hwAcct2,
+        selected: { huawei: "huawei:user-1" } }),
+      request: { method: "GET", headers: {},
+        url: "https://service.mkey.163.com/mpay/games/ma75/devices/dev1/users/9900112233445566/profile/extra?jf_game_id=ma75" } });
+    const guTrail = await runScenario({ platform: "loon",
+      store: seedState({ activeMode: "huawei", accounts: hwAcct2,
+        selected: { huawei: "huawei:user-1" } }),
+      request: { method: "GET", headers: {},
+        url: "https://service.mkey.163.com/mpay/games/ma75/devices/dev1/users/9900112233445566/?jf_game_id=ma75" } });
+    check("r2 devices 子路径与尾斜杠桥 uid 本地应答",
+      JSON.parse(guSub.result.response.body).user.id === "9900112233445566" &&
+      JSON.parse(guTrail.result.response.body).user.id === "9900112233445566");
+    // pending 武装链：自动链不武装，create_login 后武装，query 确认
+    const chain2 = seedState({ activeMode: "huawei", accounts: hwAcct2,
+      selected: { huawei: "huawei:user-1" } });
+    await runScenario({ platform: "loon", sharedStore: chain2,
+      request: { method: "GET", headers: {},
+        url: "https://service.mkey.163.com/mpay/games/ma75/devices/dev1/users/9900112233445566/info" } });
+    const pendingBefore = stateOf(chain2).pendingBridgeQr;
+    await runScenario({ platform: "loon", sharedStore: chain2,
+      request: mpayReq("/mpay/api/qrcode/create_login?jf_game_id=ma75&cv=c3.15.0"),
+      response: mpayResp({ uuid: "uuid-r2", query_interval: 5 }) });
+    const pendingAfter = stateOf(chain2).pendingBridgeQr;
+    check("r2 pending 自动链不武装、create_login 后武装",
+      !pendingBefore && !!pendingAfter && pendingAfter.uuid === "uuid-r2" &&
+      SCRIPT.includes("自动秒登不依赖 pending") &&
+      SCRIPT.includes("MPay 最近命中已超过 10 分钟"));
   }
 
   console.log("\n通过 " + passed + " / " + (passed + failed));
