@@ -1,7 +1,7 @@
 # Sky Multi-Channel Login 机制拆解与架构规格
 
 > 网易多游戏多渠道登入器（自研净室重写版）规格书
-> 当前发布版本：1.10.0，构建标识 1.10.0（以仓库根目录 `version.json` 为准；脚本 `VERSION`、三平台规则文件版本与脚本 URL 查询串、README 版本行与更新记录须同值。版本号只在大改动时升级，小修改不升版；本文档修订本身不升版本号）
+> 当前发布版本：1.10.0，构建标识 1.10.0-r1（以仓库根目录 `version.json` 为准；脚本 `VERSION`、三平台规则文件版本与脚本 URL 查询串、README 版本行与更新记录须同值。版本号只在大改动时升级，小修改不升版；本文档修订本身不升版本号）
 > 形态：Stash（.stoverride）/ Loon（.plugin）/ Shadowrocket（.sgmodule）/ ProxyPin（.proxypin.json）四平台共用同一份脚本 `sky-multi-channel-login.js`，核心登录逻辑不分叉，平台差异收敛在脚本适配层；控制台唯一入口 https://beisuye.github.io/sky-multi-channel-login/ ；不越狱、不改 IPA、不重签名。
 > 托管：公开仓库 `BeiSuYe/sky-multi-channel-login` 与 GitHub Pages 同域托管面板 `index.html`、脚本、三平台规则文件与 `version.json`；私有备份仓库同步备份，不作为对外分发入口。用户导入一次后经订阅刷新自动拉取脚本更新，面板「检查更新」为手动触发（见 3.3、8.3、20.6）。
 
@@ -1084,3 +1084,44 @@ state.code 112/113/213 回「触发九游安全风控(code=X)，
 开关显隐、OPPO 滑块与二次校验全链、明日之后九游
 短信登录与 vivo 登录、ProxyPin 华为/荣耀扫码超时
 恢复与光遇华为秒登回归；未实测不声称可用。
+
+### 26.6 1.10.0-r1 真机回归修复（小改不升版）
+
+真机现象：打开游戏弹出页面要手动选择二维码，选了也无法
+登录；面板启用按钮点了仍绿色「启用」看不出已点。逐项对照
+原版 v2.2.0（login_methods/create_login/qrcode/query/
+exchange/users/uni_sauth 首请求/桥接身份迁移）与
+1.9.0-r3→1.10.0 diff：登录核心链未改，破坏点在 1.10.0
+新增 games/devices/users 本地账号校验拦截照搬原版门控——
+仅官服安卓+记住+命中保存记录才本地应答，渠道模式下游戏
+记住的桥 uid/保存扫码 uid 校验被透传真实服务器，真实
+服务器不认桥身份，校验失败游戏弹登录页手动选二维码，
+本地账号已失效选了也登不进；且透传无诊断留痕。
+
+修复（构建标识 1.10.0-r1，查询串 `?v=1.10.0-r1`，四平台
+规则同步，ProxyPin 纯内嵌重新生成）：
+
+- devices/users：桥就绪时桥 uid/旧随机 uid/保存 uid 本地
+  应答桥用户，随后 uni_sauth 按已启用渠道注入；官服安卓+
+  记住时应答保存 qrUser（桥 uid 校验用最近保存记录）；
+  其余真实账号透传。每次命中写诊断 gameUserUidKind/
+  gameUserAction/gameUserMode/reason，面板自检显示
+  「本地账号校验」行。
+- api/users：桥身份识别扩到请求头；桥未就绪不再无条件
+  应答桥用户（官服安卓+记住+保存记录应答保存账号），
+  透传回登录方法页，避免拿桥身份发 uni_sauth 必被拒。
+- uni_sauth：官服安卓+记住时 sdkuid 为桥 uid 也命中最近
+  保存记录注入；渠道模式首请求注入与固定桥接身份不变。
+- login_methods/create_login/exchange 诊断补 reason
+  （桥未就绪原因），query 既有 reason 保留。
+- game-user 规则不要求 body（GET 校验，对齐原版 Loon）；
+  ProxyPin 响应阶段对 devices/users、api/users（exchange
+  除外）不重跑核心/重载状态，防并发覆盖 pending 武装。
+- 面板启用按钮：未启用绿色可点，已启用变暗显示「已启用」
+  并禁用，点已启用不重复触发；账号行绿色高亮、生效中
+  徽标与顶部生效名同步不变。
+
+后台测试过不算修好，以真机为准：待确认构建标识
+1.10.0-r1 后杀后台重开不点二维码直接秒登；若仍失败看
+自检诊断的本地账号校验、MPay 阶段、uuid 武装/query
+确认、exchange 与 uni_sauth 行。未实测不声称已修复。

@@ -15,7 +15,7 @@
 "use strict";
 
 var VERSION = "1.10.0";
-var BUILD = "1.10.0"; // 构建标识，面板自检显示，确认是否拉到新脚本
+var BUILD = "1.10.0-r1"; // 构建标识，面板自检显示，确认是否拉到新脚本
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
@@ -1158,8 +1158,25 @@ function ensureBridgeIdentity(state) {
 }
 /* 请求是否携带桥接身份（固定身份 / 旧随机身份 / 旧 token 前缀）。
    旧 token 形如 sky-bridge-<hex>，状态已丢失时靠前缀仍可识别。 */
-function bridgeIdentityHit(state, pathQuery, bodyText) {
-  const hay = String(pathQuery || "") + "\n" + String(bodyText || "");
+function bridgeUidKind(state, uid) {
+  const u = String(uid || "");
+  if (!u) return "";
+  if (u === BRIDGE_UID) return "bridge";
+  const legacy = isPlainObject(state.bridgeIdentityLegacy)
+    ? state.bridgeIdentityLegacy
+    : (isPlainObject(state.bridgeIdentity) &&
+       String(state.bridgeIdentity.uid || "") !== BRIDGE_UID
+       ? state.bridgeIdentity : null);
+  if (legacy && legacy.uid && u === String(legacy.uid)) return "legacy";
+  return "";
+}
+function bridgeIdentityHit(state, pathQuery, bodyText, headers) {
+  let headerText = "";
+  if (headers && typeof headers === "object") {
+    for (const k in headers) headerText += k + ": " + String(headers[k]) + "\n";
+  }
+  const hay = String(pathQuery || "") + "\n" + String(bodyText || "") +
+    "\n" + headerText;
   if (hay.indexOf(BRIDGE_UID) >= 0 || hay.indexOf(BRIDGE_TOKEN) >= 0) {
     return true;
   }
@@ -1172,7 +1189,7 @@ function bridgeIdentityHit(state, pathQuery, bodyText) {
   if (legacy && legacy.token && hay.indexOf(String(legacy.token)) >= 0) {
     return true;
   }
-  if (String(bodyText || "").indexOf("sky-bridge-") >= 0) return true;
+  if (hay.indexOf("sky-bridge-") >= 0) return true;
   return false;
 }
 function buildBridgeUser(state, gameId) {
@@ -1367,8 +1384,18 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
     ? state.lastQrSauth : null;
   // 记住的第三方扫码记录：按请求 sdkuid 命中且渠道一致才参与，
   // 刚扫码的 30 秒捕获优先于持久化记录。
-  const savedQrCand = rememberQrOn(state)
+  let savedQrCand = rememberQrOn(state)
     ? findSavedQrUser(state, gid, body.sdkuid || "") : null;
+  // 游戏本地记住的是桥接身份（渠道秒登下发）而当前为官服安卓+
+  // 记住扫码时，sdkuid 是桥 uid、按 uid 查不到保存记录：用最近
+  // 一条保存记录注入，避免首个 uni_sauth 透传失败弹二维码页。
+  if (!savedQrCand && rememberQrOn(state) && mode === "official" &&
+      bridgeUidKind(state, body.sdkuid || "")) {
+    const lastSaved = savedQrView(state, gid).savedQrSauth;
+    if (isPlainObject(lastSaved) && isPlainObject(lastSaved.sauth)) {
+      savedQrCand = lastSaved;
+    }
+  }
   const savedQrSauth = savedQrCand &&
     (!body.login_channel || body.login_channel === "netease" ||
      body.login_channel === savedQrCand.channel) ? savedQrCand : null;
@@ -1866,7 +1893,8 @@ function handleMpayLoginMethodsResponse(req, resp, rawGameId) {
   const status = respStatus(resp);
   const ready = !!GAMES[gameId] && bridgeReady(state, gameId);
   recordMpayDiag(state, { stage: "login_methods", httpStatus: status,
-    gameId: gameId, bridgeReady: ready });
+    gameId: gameId, bridgeReady: ready,
+    reason: ready ? "" : bridgeReason(state, gameId) });
   if (status !== 200 || !resp || !resp.body) {
     saveState(state); $done({}); return;
   }
@@ -2009,7 +2037,8 @@ function handleMpayCreateLoginResponse(req, resp, urlInfo) {
   if (!ready) {
     state.pendingBridgeQr = null;
     recordMpayDiag(state, { stage: "create_login_response", httpStatus: status,
-      gameId: gameId, bridgeReady: false, uuidArmed: false });
+      gameId: gameId, bridgeReady: false, uuidArmed: false,
+      reason: bridgeReason(state, gameId) });
     saveState(state); $done({}); return;
   }
   const bridgeMode = gameView(state, gameId).activeMode;
@@ -2215,7 +2244,11 @@ function handleMpayExchangeResponse(req, resp, urlInfo) {
       }
     }
     recordMpayDiag(state, { stage: "exchange_token_response", httpStatus: status,
-      gameId: reqGameId || bridgeGameId, bridgeReady: ready, exchangeVia: "none" });
+      gameId: reqGameId || bridgeGameId, bridgeReady: ready, exchangeVia: "none",
+      reason: (hasPlain || hasConfirmed)
+        ? (!gameOk ? "exchange 游戏 id 不符：" + (reqGameId || bridgeGameId || "?")
+          : bridgeReason(state, bridgeGameId))
+        : "" });
     saveState(state);
     if (modifiedBody !== null) $done({ body: modifiedBody });
     else $done({});
@@ -2238,44 +2271,87 @@ function handleMpayExchangeResponse(req, resp, urlInfo) {
   headers["Content-Type"] = "application/json; charset=utf-8";
   headers["Cache-Control"] = "no-store";
   recordMpayDiag(state, { stage: "exchange_token_response", httpStatus: status,
-    gameId: bridgeGameId, bridgeReady: true, exchangeVia: via });
+    gameId: bridgeGameId, bridgeReady: true, exchangeVia: via, reason: "" });
   saveState(state);
   $done({ status: 200, headers: headers, body: JSON.stringify(payload) });
 }
 
 
-/* 记住的第三方扫码账号重开自动登录：游戏按本地存的 uid 查
-   /mpay/games/<gid>/devices/<dev>/users/<uid>[/info|user_center|logout]，
-   官服安卓模式且桥未就绪时本地应答保存的 qrUser，游戏随后发
-   uni_sauth 时再注入保存的 SAUTH。 */
+/* 重开自动登录的本地账号校验：游戏按本地存的 uid 查
+   /mpay/games/<gid>/devices/<dev>/users/<uid>[/info|user_center|logout]。
+   1.10.0 新增此拦截后照搬原版门控（仅官服安卓+记住+命中保存
+   记录才本地应答，其余透传真实服务器）：渠道模式下游戏记住的
+   桥 uid / 保存扫码 uid 校验被透传，真实服务器不认桥身份，
+   校验失败游戏弹登录页手动选二维码，选了也因本地账号已失效
+   登不进去（真机回归）。修复：桥 uid/旧随机 uid/保存 uid 在
+   桥就绪时本地应答桥用户（随后 uni_sauth 按已启用渠道注入）；
+   官服安卓+记住时应答保存 qrUser；其余真实账号透传不动。
+   每次命中都写诊断（uid 类别/动作/模式/桥就绪），面板自检
+   一眼看出卡在哪一步。 */
 function handleMpayGameUserRequest(req, urlInfo, rawGameId, uid, subPath) {
   const gid = shortGameId(rawGameId);
   if (!GAMES[gid] || !uid) { $done({}); return; }
   const state = loadState();
-  if (!rememberQrOn(state)) { $done({}); return; }
   const view = savedQrView(state, gid);
+  const mode = view.activeMode || "ios";
+  const ready = bridgeReady(state, gid);
+  const remember = rememberQrOn(state);
   const saved = findSavedQrUser(state, gid, uid);
-  if (!saved || !isPlainObject(saved.qrUser)) { $done({}); return; }
-  if (view.activeMode !== "official" || bridgeReady(state, gid)) {
-    $done({}); return;
-  }
+  const uidKind = bridgeUidKind(state, uid) ||
+    (saved ? "saved" : "other");
   const sub = String(subPath || "").toLowerCase();
-  recordMpayDiag(state, { stage: "game_user_persist", gameId: gid,
-    bridgeReady: false });
-  saveState(state);
-  let payload;
-  if (sub === "logout") payload = { code: 0 };
-  else if (sub === "user_center") {
-    payload = { code: 0, user: saved.qrUser, entry_list: [], buttons: [] };
-  } else {
-    payload = { user: saved.qrUser,
-      ext_info: isPlainObject(saved.qrExtInfo)
-        ? saved.qrExtInfo : { is_remember: true } };
+  const diag = function (action) {
+    recordMpayDiag(state, { stage: "game_user", gameId: gid,
+      bridgeReady: ready, gameUserUidKind: uidKind,
+      gameUserAction: action, gameUserMode: mode,
+      reason: action === "passthrough" && uidKind !== "other"
+        ? bridgeReason(state, gid) : "" });
+  };
+  const replyUser = function (user, extInfo, action) {
+    diag(action);
+    saveState(state);
+    let payload;
+    if (sub === "logout") payload = { code: 0 };
+    else if (sub === "user_center") {
+      payload = { code: 0, user: user, entry_list: [], buttons: [] };
+    } else {
+      payload = { user: user, ext_info: extInfo || {} };
+    }
+    doneLocalResponse(200,
+      { "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store" },
+      JSON.stringify(payload));
+  };
+  // 官服安卓 + 记住扫码：保存账号本地应答（原版语义保留）；
+  // 桥 uid 校验时若有最近保存记录也应答保存账号，游戏随后
+  // uni_sauth 的 sdkuid 与保存记录对齐注入。
+  if (mode === "official" && remember && !ready) {
+    if (saved && isPlainObject(saved.qrUser)) {
+      replyUser(saved.qrUser,
+        isPlainObject(saved.qrExtInfo) ? saved.qrExtInfo
+          : { is_remember: true }, "saved_local");
+      return;
+    }
+    if (uidKind === "bridge" || uidKind === "legacy") {
+      const lastSaved = view.savedQrSauth;
+      if (isPlainObject(lastSaved) && isPlainObject(lastSaved.qrUser)) {
+        replyUser(lastSaved.qrUser,
+          isPlainObject(lastSaved.qrExtInfo) ? lastSaved.qrExtInfo
+            : { is_remember: true }, "saved_local");
+        return;
+      }
+    }
   }
-  doneLocalResponse(200,
-    { "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store" },
-    JSON.stringify(payload));
+  // 渠道模式桥就绪：桥 uid/旧随机 uid/保存 uid 都是我们下发或
+  // 捕获的本地账号，本地应答桥用户，不透传真实服务器校验。
+  if (ready && uidKind !== "other") {
+    ensureBridgeIdentity(state);
+    const bridge = buildBridgeUser(state, gid);
+    replyUser(bridge.user, bridge.ext_info, "bridge_local");
+    return;
+  }
+  diag("passthrough");
+  $done({});
 }
 
 /* users/* 其余接口：请求侧本地应答桥接用户（exchange_token 已在分发层排除）。
@@ -2287,19 +2363,38 @@ function handleMpayGameUserRequest(req, urlInfo, rawGameId, uid, subPath) {
 function handleMpayUsersRequest(req, urlInfo) {
   const state = loadState();
   const pathQuery = urlInfo.path + "?" + (urlInfo.query || "");
-  const hit = bridgeIdentityHit(state, pathQuery, req.body || "");
+  const hit = bridgeIdentityHit(state, pathQuery, req.body || "",
+    req.headers || {});
   const reqGameId = mpayGameId(urlInfo);
   const pending = isPlainObject(state.pendingBridgeQr)
     ? state.pendingBridgeQr : null;
   const gid = (reqGameId && GAMES[reqGameId]) ? reqGameId
     : ((pending && GAMES[pending.gameId]) ? pending.gameId
       : resolveGameId(state.activeGame));
+  const ready = bridgeReady(state, gid);
+  const view = gameView(state, gid);
+  const mode = view.activeMode || "ios";
+  // 官服安卓+记住扫码且有保存记录时应答保存账号；桥未就绪
+  // （官服模式/无账号）不再无条件应答桥用户，否则游戏拿桥
+  // 身份发 uni_sauth 必被拒、停在登录页。透传让游戏回登录
+  // 方法页，用户可选官服或扫码桥（启用后桥就绪即本地应答）。
+  const lastSaved = (mode === "official" && rememberQrOn(state))
+    ? savedQrView(state, gid).savedQrSauth : null;
+  const useSaved = hit && !ready && isPlainObject(lastSaved) &&
+    isPlainObject(lastSaved.qrUser);
   recordMpayDiag(state, { stage: "users_request", gameId: gid,
-    bridgeUserHit: hit,
-    bridgeReady: bridgeReady(state, gid) });
-  if (!hit) { saveState(state); $done({}); return; }
+    bridgeUserHit: hit, bridgeReady: ready,
+    gameUserMode: mode,
+    gameUserAction: !hit ? "passthrough"
+      : useSaved ? "saved_local" : ready ? "bridge_local" : "passthrough",
+    reason: hit && !ready && !useSaved ? bridgeReason(state, gid) : "" });
+  if (!hit || (!ready && !useSaved)) { saveState(state); $done({}); return; }
   ensureBridgeIdentity(state);
-  const bridge = buildBridgeUser(state, gid);
+  const bridge = useSaved
+    ? { user: lastSaved.qrUser,
+        ext_info: isPlainObject(lastSaved.qrExtInfo)
+          ? lastSaved.qrExtInfo : { is_remember: true } }
+    : buildBridgeUser(state, gid);
   let payload;
   if (/realname|aas|anti/i.test(urlInfo.path)) {
     payload = { code: 0, status: 2, realname_status: 2, need_aas: 0,
@@ -10157,8 +10252,8 @@ function renderPanelHtml() {
 '.acctitem.on{border-color:var(--accent);background:var(--accent-bg)}',
 '.acctname{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
 '.acctitem.on .acctname{color:var(--accent);font-weight:600}',
-'button.btn.enablebtn{padding:5px 13px}',
-'button.btn.enablebtn.on{background:var(--accent);border-color:var(--accent);color:#04150a;font-weight:600}',
+'button.btn.enablebtn{padding:5px 13px;background:var(--accent);border-color:var(--accent);color:#04150a;font-weight:600}',
+'button.btn.enablebtn.on{background:#232323;border-color:var(--border);color:var(--muted);font-weight:400;cursor:default;opacity:.75}',
 '.loginmethods{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px}',
 '.selhint{margin-top:10px;padding:9px 12px;border-radius:9px;background:var(--accent-bg);color:var(--accent);font-size:13px;font-weight:600}',
 'select.acctsel{flex:1;min-width:0;background:var(--accent-bg);',
@@ -10348,7 +10443,7 @@ function renderPanelHtml() {
 'return "<div class=\\"acctitem"+(active?" on":"")+(vsel&&a.id===vsel.id?" view":"")+',
 '"\\" data-acctrow=\\""+esc(a.id)+"\\"><div class=\\"grow acctname\\">"+esc(a.nick||a.uid)+',
 '(active?" <span class=\\"badge ok\\">生效中</span>":"")+"</div>"+',
-'"<button class=\\"btn enablebtn"+(active?" on":"")+"\\" data-enable=\\""+esc(a.id)+"\\">启用</button>"+',
+'"<button class=\\"btn enablebtn"+(active?" on":"")+"\\" data-enable=\\""+esc(a.id)+"\\""+(active?" disabled":"")+">"+(active?"已启用":"启用")+"</button>"+',
 '"<button class=\\"btn del\\" data-del=\\""+esc(a.id)+"\\" title=\\"删除账号\\">×</button></div>"}).join("");',
 'if(vsel){var vbadge=vsel.verifyStatus==="expired"?',
 '"<span class=\\"badge expired\\">已过期</span>":vsel.verifyStatus==="network_error"?',
@@ -10384,6 +10479,7 @@ function renderPanelHtml() {
 '(md.httpStatus?" · HTTP "+md.httpStatus:"")+" · 桥就绪 "+yn(md.bridgeReady));',
 'lines.push("cv "+(md.cvBefore||"-")+" → "+(md.cvAfter||"-")+" · uuid 武装 "+yn(md.uuidArmed)+',
 '" · query 确认 "+yn(md.queryConfirmed));',
+'if(md.gameUserAction)lines.push("本地账号校验 "+md.gameUserAction+" · uid 类别 "+(md.gameUserUidKind||"-")+" · 模式 "+(md.gameUserMode||"-")+" · 桥身份命中 "+yn(md.bridgeUserHit));',
 'lines.push("exchange "+(md.exchangeVia||"-")+" · uni_sauth 签名 "+(md.uniSauthSign||"-")+',
 '(md.uniSauthBackfill?" · 回填 "+md.uniSauthBackfill:""));',
 'if(md.reason)lines.push("未确认原因："+md.reason);',
@@ -10426,7 +10522,7 @@ function renderPanelHtml() {
 'el.onclick=function(ev){if(ev.target&&ev.target.closest&&ev.target.closest("button"))return;',
 'viewAccountId=el.getAttribute("data-acctrow");render()}});',
 'document.querySelectorAll("[data-enable]").forEach(function(el){',
-'el.onclick=function(){var id=el.getAttribute("data-enable");viewAccountId=id;',
+'el.onclick=function(){var id=el.getAttribute("data-enable");viewAccountId=id;el.disabled=true;el.textContent="启用中";',
 'if(accountIsActive(viewChannel,id)){render();return}',
 'enableAccount(viewChannel,id)}});',
 'document.querySelectorAll("[data-del]").forEach(function(el){',
@@ -11665,7 +11761,6 @@ async function ppOnResponse(context, request, response) {
   ppStep("onResponse:enter " + String(request.host || "") +
     String(request.path || ""));
   try {
-    await ppLoad(context);
     const session = ppSession(context);
     const key = (context && context.__skyLocalKey) || ppLocalKey(request);
     const queue = session.__skyLocalMap && session.__skyLocalMap[key];
@@ -11674,6 +11769,17 @@ async function ppOnResponse(context, request, response) {
       ppApplyResponseResult(response, local);
       return response;
     }
+    // 请求阶段已处理完的本地校验路径（devices/users、api/users）
+    // 响应阶段不再跑核心/重载状态，避免并发请求把刚武装的
+    // pendingBridgeQr 等状态用旧快照覆盖。
+    const respPath = parseUrl(ppRequestUrl(request));
+    if (respPath && respPath.host === "service.mkey.163.com" &&
+        (/^\/mpay\/games\/[^/]+\/devices\/[^/]+\/users\//.test(respPath.path) ||
+         (respPath.path.indexOf("/mpay/api/users/") === 0 &&
+          respPath.path !== "/mpay/api/users/login/qrcode/exchange_token"))) {
+      return response;
+    }
+    await ppLoad(context);
     const reqObj = {
       url: ppRequestUrl(request),
       method: String(request.method || "GET"),

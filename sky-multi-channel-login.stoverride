@@ -5,7 +5,7 @@ openUrl: https://beisuye.github.io/sky-multi-channel-login/
 
 script-providers:
   sky-multi-channel-login:
-    url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.10.0
+    url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.10.0-r1
     interval: 3600
 
 http:
@@ -61,7 +61,7 @@ http:
     - match: ^https://service\.mkey\.163\.com/mpay/games/[^/]+/devices/[^/]+/users/[^/?#]+(?:/(?:info|user_center|logout))?(?:\?[^#]*)?$
       name: sky-multi-channel-login
       type: request
-      require-body: true
+      require-body: false
       timeout: 20
       max-size: 16777216
     - match: ^https://service\.mkey\.163\.com/mpay/api/qrcode/create_login

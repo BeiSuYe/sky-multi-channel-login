@@ -7,7 +7,7 @@
 
 在不越狱、不修改 IPA、不重签名客户端的前提下，通过 **Stash**、**Loon**、**Shadowrocket（小火箭）** 或 **ProxyPin** 规则，使 iOS 原版网易游戏客户端（光·遇/明日之后/第五人格/阴阳师/蛋仔派对/实况足球）切换登录**安卓官服**或**第三方安卓渠道服**（免登录官服账号），并开启网易 MPay 原生扫码登录与渠道服秒登。四平台共用同一份脚本，核心登录逻辑不分叉，平台差异收敛在适配层。
 
-当前版本 **1.10.0**（构建标识 1.10.0）。登录面板与更新地址统一在同一个 github.io 域名下：面板 `https://beisuye.github.io/sky-multi-channel-login/`，脚本与四平台规则文件同目录托管（GitHub Pages），Stash/Loon/小火箭导入一次后自动拉取更新、无需每次重新导入；ProxyPin 配置为纯内嵌脚本（无 remoteUrl），更新需删旧规则重新导入配置文件（见 ProxyPin 配置）。控制台面板按原版 Naptila/netease-android 的排版设置（六游戏切换 tabs 上下两栏、每行三个全部可见不横滑，官服 iOS / 官服安卓切换格、当前生效状态条、记住扫码账号开关、第三方安卓渠道瓷砖、账号行「启用」按钮），配色保留黑绿暗色；面板右上角 GitHub 链接指向公开仓库 [BeiSuYe/sky-multi-channel-login](https://github.com/BeiSuYe/sky-multi-channel-login)，页脚「查看更新」指向同域的 `README.md`，「检查更新」手动拉取同域 `version.json` 与当前版本比较（不自动检查、不指向原版地址），后续更新的说明、版本记录与获取以该公开仓库为准。机制规格与逐渠道协议事实见 [SPEC.md](SPEC.md)，本地 mock 测试在 `tests/run.js`（`node tests/run.js`）。
+当前版本 **1.10.0**（构建标识 1.10.0-r1）。登录面板与更新地址统一在同一个 github.io 域名下：面板 `https://beisuye.github.io/sky-multi-channel-login/`，脚本与四平台规则文件同目录托管（GitHub Pages），Stash/Loon/小火箭导入一次后自动拉取更新、无需每次重新导入；ProxyPin 配置为纯内嵌脚本（无 remoteUrl），更新需删旧规则重新导入配置文件（见 ProxyPin 配置）。控制台面板按原版 Naptila/netease-android 的排版设置（六游戏切换 tabs 上下两栏、每行三个全部可见不横滑，官服 iOS / 官服安卓切换格、当前生效状态条、记住扫码账号开关、第三方安卓渠道瓷砖、账号行「启用」按钮），配色保留黑绿暗色；面板右上角 GitHub 链接指向公开仓库 [BeiSuYe/sky-multi-channel-login](https://github.com/BeiSuYe/sky-multi-channel-login)，页脚「查看更新」指向同域的 `README.md`，「检查更新」手动拉取同域 `version.json` 与当前版本比较（不自动检查、不指向原版地址），后续更新的说明、版本记录与获取以该公开仓库为准。机制规格与逐渠道协议事实见 [SPEC.md](SPEC.md)，本地 mock 测试在 `tests/run.js`（`node tests/run.js`）。
 
 ## 支持范围
 
@@ -42,13 +42,13 @@
    ```
 3. 只启用本覆写一个，与旧版覆写或其它平台同时开会重复拦截。
 
-覆写里的脚本地址为与面板同域的固定地址并带版本查询串防缓存：`https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.10.0`，`interval: 3600`（1 小时）自动拉取脚本更新。以后每发一版，规则里的查询串随版本号同步更新，用户在 Stash 里刷新覆写订阅即可拉到新脚本（地址变了不会再吃旧缓存）；只有规则文件本身大改时才需重新导入覆写。若面板自检里的脚本版本仍是旧版，先刷新覆写订阅再重启 Stash。
+覆写里的脚本地址为与面板同域的固定地址并带版本查询串防缓存：`https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.10.0-r1`，`interval: 3600`（1 小时）自动拉取脚本更新。以后每发一版，规则里的查询串随版本号同步更新，用户在 Stash 里刷新覆写订阅即可拉到新脚本（地址变了不会再吃旧缓存）；只有规则文件本身大改时才需重新导入覆写。若面板自检里的脚本版本仍是旧版，先刷新覆写订阅再重启 Stash。
 
 ## Loon 配置
 
 1. 在 **配置 -> 证书管理** 中生成、安装并前往 iOS `设置 -> 通用 -> 关于本机 -> 证书信任设置` 信任 CA 证书。
 2. 确认 **MITM**、**脚本**、**重写** 三个开关都开。
-3. 在 **配置 -> 插件** 中从 URL 导入下面的链接并启用（只需导入一次），只启用本插件一个。插件内脚本地址为与面板同域的固定地址并带版本查询串防缓存（`?v=1.10.0`，每版随版本号/构建标识同步更新），刷新插件订阅即拉新版脚本，无需每次重新导入；规则大改时才需重新导入。
+3. 在 **配置 -> 插件** 中从 URL 导入下面的链接并启用（只需导入一次），只启用本插件一个。插件内脚本地址为与面板同域的固定地址并带版本查询串防缓存（`?v=1.10.0-r1`，每版随版本号/构建标识同步更新），刷新插件订阅即拉新版脚本，无需每次重新导入；规则大改时才需重新导入。
    ```text
    https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.plugin
    ```
@@ -56,7 +56,7 @@
 ## Shadowrocket 配置
 
 1. 在 **配置 -> 当前配置 `(i)` -> HTTPS 解密** 中开启开关，生成、安装并在 iOS 证书信任设置中信任 CA 证书。
-2. 在 **配置 -> 模块** 中从 URL 安装下面的链接并启用（只需导入一次），只启用本模块一个。模块内脚本地址为与面板同域的固定地址并带版本查询串防缓存（`?v=1.10.0`，每版随版本号/构建标识同步更新），刷新模块订阅即拉新版脚本，无需每次重新导入；规则大改时才需重新导入。
+2. 在 **配置 -> 模块** 中从 URL 安装下面的链接并启用（只需导入一次），只启用本模块一个。模块内脚本地址为与面板同域的固定地址并带版本查询串防缓存（`?v=1.10.0-r1`，每版随版本号/构建标识同步更新），刷新模块订阅即拉新版脚本，无需每次重新导入；规则大改时才需重新导入。
    ```text
    https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.sgmodule
    ```
@@ -100,7 +100,7 @@ Loon 插件、小火箭模块与 Stash 覆写规则一一对应（16 条，1.10.
    | 九游 UC | 面板 + uni_sauth | 登录/小号/续期全由脚本 fetch 九游 SDK 域名（面板 API 内完成） |
    | 233乐园 | 面板 + uni_sauth | 登录/续期全由脚本 fetch 233 域名（面板 API 内完成） |
    | 应用宝微信 / QQ | 面板 + uni_sauth；扫码桥在 MPay `service.mkey.163.com` | 二维码/轮询/续期由脚本 fetch 微信/QQ/应用宝域名（面板 API 内完成） |
-5. 若更新后仍报「登录失败，请检查本地时间设置或网络环境是否异常」，先在 ProxyPin 删除旧脚本规则再重新导入上面的配置文件（1.9.0 起纯内嵌、无 remoteUrl，不重导入不会更新），打开面板确认构建标识 1.10.0 与当前渠道/模式，再进游戏登录；仍失败看面板「自检诊断」里的 uni_sauth 与 ProxyPin 存储/异常行。
+5. 若更新后仍报「登录失败，请检查本地时间设置或网络环境是否异常」，先在 ProxyPin 删除旧脚本规则再重新导入上面的配置文件（1.9.0 起纯内嵌、无 remoteUrl，不重导入不会更新），打开面板确认构建标识 1.10.0-r1 与当前渠道/模式，再进游戏登录；仍失败看面板「自检诊断」里的 uni_sauth 与 ProxyPin 存储/异常行。
 6. **登录成功进主页面后手动关闭 ProxyPin 抓包（与原版一致）**：顺序是开抓包 → 打开游戏登录 → 成功进入游戏主页面后切到 ProxyPin 关闭抓包开关，其他应用恢复正常网络。脚本 API 无法自动关抓包（原版也没有自动关功能），必须手动关。关抓包不删脚本、证书与已存账号，已进游戏的会话可继续游玩；下次重登、切号、断线重连或二次鉴权时，先重新开启抓包再登录。账号凭证存 ProxyPin 本机沙盒，与其他三平台独立、不互通，换平台需重新登录。另建议关闭不需要的 SOCKS5、改默认代理端口，公共 Wi-Fi 下优先移动网络；独立生成的根证书可保留系统信任、无需删除。
 7. **ProxyPin 没有 Stash/Loon/小火箭那种分流规则**：它只有域名过滤白名单/黑名单（决定哪些域名被拦截解密）、外部代理（全部流量转发到一个上游代理）、请求重写/映射/屏蔽与脚本，没有 DOMAIN/IP-CIDR/GEOIP/规则集/策略组分流，现成的 Stash/Loon 规则无法导入生效（最多把域名清单转成白/黑名单，但只剩「拦截或不拦截」一种语义）。白名单外的流量仍经 ProxyPin 隧道转发、只是不解密，所以开启期间其他软件仍可能受隧道层影响；最稳的做法是只在登录时开启、进主页面后手动关闭抓包；白名单可选，只留上面 11 项。需要规则分流时请用 Stash/Loon/小火箭。
 
@@ -165,9 +165,11 @@ Loon 插件、小火箭模块与 Stash 覆写规则一一对应（16 条，1.10.
 
 ## 版本记录
 
-- 1.10.0：同步原版 Naptila/netease-android v2.2.0（提交 `6bc16d6`，逐函数对照、机制对齐、自研代码实现，GPL-3.0 与致谢保留；diff 已审无可疑外发，新增外发仅 OPPO 滑块组件域名 captcha-sec.heytapmobi.com 与二次校验页 id.heytap.com、网易 iam/oauth2/refresh，均属登录流程本身）。四项：①第三方安卓扫码持久化自动续期——记住扫码开启时 exchange 捕获第三方 SAUTH 按游戏保存（单游戏最多 10 个、超限删最旧、渠道名+uid 尾号展示名、login_type 17），iOS 模式扫码也捕获、官服安卓模式重开时 MPay games/devices/users 本地应答保存账号、uni_sauth 注入保存 SAUTH，access_token 临近过期（12 小时内）且 refresh_token 未过期时先 iam/oauth2/refresh 续期、登录成功回存新 refresh_token、401 清失效记录；切第三方渠道模式隐藏记住开关。②OPPO 扫码风控——check 101001 回 need_captcha 面板弹滑块（captchaCode/captchaAppId 重走 check），validate 返回 verificationUrl 回 need_verify 弹二次校验页（MessageChannel 取 ticket 走 redirect-judge），会话 confirmed/processToken/scene 暂存不重扫；扫码会话 deviceId 改用持久化设备 guidUuid；completeLogin 允许无 accountToken 只有 secondaryTokenMap（跳过 authorize、refresh 换票、失败不保存）；二次校验页不注入网页登录桥。③明日之后新增九游（uc_game_id 833255、login_channel uc_platform、app_channel allysdk.uc_platform、version 766/5.0.766、sdk 9.7.8.0）并同步 vivo sdk_version 4.9.1.0 与 injectPlatformProp；九游 prepare 按游戏输出 login/app channel。④ProxyPin 华为/荣耀扫码超时状态同步——二维码申请网络失败重试一次、长轮询超时回等待不判死、面板长轮询中止 22s→18s、发起登录 18s 中止、面板 API 对 404/5xx 抛错；九游短信/登录风控 code 112/113/213 明确提示暂不支持自动过验。大改升版：构建标识 1.10.0，查询串 `?v=1.10.0`，四平台规则 15→16 条（新增 games/devices/users 请求规则，MITM 仍 11 域名），ProxyPin 纯内嵌重新生成无 remoteUrl、单条宽正则扩展该路径。保留口径不回退：黑绿配色、游戏栏上下两栏每行三个、点瓷砖/账号行只查看点启用才生效绿色高亮、顶部生效名跟随、面板无未实测标记、华为已通 uni_sauth/prepare 与固定桥接身份、签名原始时间戳、session-first 存储。真机待验证四项全部与光遇华为秒登回归，未实测不声称可用。
+- 1.10.0-r1：小修（不升版）：真机回归修复。1.10.0 新增 games/devices/users 本地账号校验拦截后照搬原版门控，渠道模式下游戏记住的桥 uid/保存扫码 uid 校验被透传真实服务器，校验失败弹登录页手动选二维码、选了也登不进。修复：桥就绪时桥 uid/旧随机 uid/保存 uid 本地应答桥用户（随后 uni_sauth 按已启用渠道注入）、官服安卓记住扫码应答保存账号、其余真实账号透传；api/users 桥未就绪不再无条件应答桥用户；官服安卓 uni_sauth 桥 uid 命中最近保存记录注入；各阶段诊断留痕原因，game-user 规则不要求 body，ProxyPin 响应阶段不重跑本地校验路径防状态覆盖。面板启用按钮未启用绿色可点、已启用变暗显示「已启用」并禁用，行高亮与顶部生效名同步。查询串 `?v=1.10.0-r1`，ProxyPin 纯内嵌重新生成（删旧规则重导入确认构建标识 1.10.0-r1）。待真机验证杀后台重开不点二维码直接秒登，未实测不声称已修复。
 
-- 1.9.0-r3：小修（不升版）：去掉面板所有渠道与游戏的未实测标记（塑原话「把未实测去掉」）：渠道瓷砖无账号副标只显示「未登录」、账号区标题只显示「XX渠道服」、发起登录不再提示该渠道未实测；其他功能、排版、配色与登录核心不动。去掉标记不等于已实测，除华为外各渠道真机验证状态不变、仍不声称可用。三平台脚本查询串改 `?v=1.10.0`（刷新订阅拉新脚本），ProxyPin 纯内嵌重新生成无 remoteUrl（删旧规则重导入，确认构建标识 1.10.0）。
+- 1.10.0：同步原版 Naptila/netease-android v2.2.0（提交 `6bc16d6`，逐函数对照、机制对齐、自研代码实现，GPL-3.0 与致谢保留；diff 已审无可疑外发，新增外发仅 OPPO 滑块组件域名 captcha-sec.heytapmobi.com 与二次校验页 id.heytap.com、网易 iam/oauth2/refresh，均属登录流程本身）。四项：①第三方安卓扫码持久化自动续期——记住扫码开启时 exchange 捕获第三方 SAUTH 按游戏保存（单游戏最多 10 个、超限删最旧、渠道名+uid 尾号展示名、login_type 17），iOS 模式扫码也捕获、官服安卓模式重开时 MPay games/devices/users 本地应答保存账号、uni_sauth 注入保存 SAUTH，access_token 临近过期（12 小时内）且 refresh_token 未过期时先 iam/oauth2/refresh 续期、登录成功回存新 refresh_token、401 清失效记录；切第三方渠道模式隐藏记住开关。②OPPO 扫码风控——check 101001 回 need_captcha 面板弹滑块（captchaCode/captchaAppId 重走 check），validate 返回 verificationUrl 回 need_verify 弹二次校验页（MessageChannel 取 ticket 走 redirect-judge），会话 confirmed/processToken/scene 暂存不重扫；扫码会话 deviceId 改用持久化设备 guidUuid；completeLogin 允许无 accountToken 只有 secondaryTokenMap（跳过 authorize、refresh 换票、失败不保存）；二次校验页不注入网页登录桥。③明日之后新增九游（uc_game_id 833255、login_channel uc_platform、app_channel allysdk.uc_platform、version 766/5.0.766、sdk 9.7.8.0）并同步 vivo sdk_version 4.9.1.0 与 injectPlatformProp；九游 prepare 按游戏输出 login/app channel。④ProxyPin 华为/荣耀扫码超时状态同步——二维码申请网络失败重试一次、长轮询超时回等待不判死、面板长轮询中止 22s→18s、发起登录 18s 中止、面板 API 对 404/5xx 抛错；九游短信/登录风控 code 112/113/213 明确提示暂不支持自动过验。大改升版：构建标识 1.10.0，查询串 `?v=1.10.0-r1`，四平台规则 15→16 条（新增 games/devices/users 请求规则，MITM 仍 11 域名），ProxyPin 纯内嵌重新生成无 remoteUrl、单条宽正则扩展该路径。保留口径不回退：黑绿配色、游戏栏上下两栏每行三个、点瓷砖/账号行只查看点启用才生效绿色高亮、顶部生效名跟随、面板无未实测标记、华为已通 uni_sauth/prepare 与固定桥接身份、签名原始时间戳、session-first 存储。真机待验证四项全部与光遇华为秒登回归，未实测不声称可用。
+
+- 1.9.0-r3：小修（不升版）：去掉面板所有渠道与游戏的未实测标记（塑原话「把未实测去掉」）：渠道瓷砖无账号副标只显示「未登录」、账号区标题只显示「XX渠道服」、发起登录不再提示该渠道未实测；其他功能、排版、配色与登录核心不动。去掉标记不等于已实测，除华为外各渠道真机验证状态不变、仍不声称可用。三平台脚本查询串改 `?v=1.9.0-r3`（刷新订阅拉新脚本），ProxyPin 纯内嵌重新生成无 remoteUrl（删旧规则重导入，确认构建标识 1.9.0-r3）。
 
 - 1.9.0-r2：小修（不升版）：打开游戏自动秒登修复。根因：桥接身份此前为随机生成并存本地状态，删规则重导入（ProxyPin 纯内嵌每次更新必须）/换平台/从原版切过来时，游戏本地存的旧桥接身份与脚本当前身份对不上，重开时 MPay users/* 自动鉴权不被识别而透传失败，游戏停在登录页、首个 uni_sauth 不发出，只能手动点二维码重新下发身份后才提示注入渠道；原版桥接身份为固定值故打开游戏即自动登录。修复：桥接身份改固定值对齐原版 v2.1.6，旧随机身份迁移保留识别（旧 token 前缀亦可识别），users/* 按请求 jf_game_id 解析游戏不串面板当前游戏；已启用账号打开游戏、首个 uni_sauth 到达即自动注入（自检诊断 uni_sauth 行显示「打开游戏自动注入」），未启用/官服不误注入，多游戏启用状态隔离。华为已通路径回归保护：签名保留原始时间戳、session-first 存储、单条宽正则不回退。脚本查询串改 `?v=1.9.0-r2`，ProxyPin 纯内嵌重新生成（无 remoteUrl，删旧规则重导入确认构建标识 1.9.0-r2）。待真机验证：启用账号后杀游戏重开是否直接秒登。
 
