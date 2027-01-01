@@ -380,7 +380,7 @@ function handlePanelApi(req, apiPath) {
     return;
   }
   if (apiPath === "/skyline-api/capture") {
-    s.capture = true; s.activeId = ""; s.diag = {}; saveState(s);
+    s.capture = true; s.activeId = ""; if (!s.diag || !s.diag.capture) s.diag = {}; saveState(s);
     jsonResponse(200, { accounts: s.accounts.map(publicAcc),
       activeId: s.activeId, diag: s.diag });
     return;
