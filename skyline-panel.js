@@ -561,12 +561,17 @@ function handleUniSauthRequest(req) {
     unisdk_login_json: b64encode(JSON.stringify(loginJson)) });
 }
 
-function shapeOf(obj) {
-  var out = {};
+function shapeOf(obj, depth) {
+  depth = depth || 0;
   if (!obj || typeof obj !== "object") return typeof obj;
+  if (Array.isArray(obj)) {
+    return obj.length && depth < 3 ? [shapeOf(obj[0], depth + 1)] : "array";
+  }
+  var out = {};
   for (var k in obj) {
     var v = obj[k];
-    out[k] = Array.isArray(v) ? "array" : typeof v +
+    if (v && typeof v === "object" && depth < 3) out[k] = shapeOf(v, depth + 1);
+    else out[k] = Array.isArray(v) ? "array" : typeof v +
       (typeof v === "string" ? "(" + v.length + ")" : "");
   }
   return out;
