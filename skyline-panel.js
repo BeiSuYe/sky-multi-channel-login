@@ -606,13 +606,21 @@ function shapeOf(obj, depth) {
   }
   return out;
 }
+function trimValues(v, depth) {
+  if (typeof v === "string") return v.length > 80 ? v.slice(0, 80) + "...(" + v.length + ")" : v;
+  if (!v || typeof v !== "object" || depth > 3) return v;
+  if (Array.isArray(v)) return v.slice(0, 3).map(function (x) { return trimValues(x, depth + 1); });
+  var out = {};
+  for (var k in v) out[k] = trimValues(v[k], depth + 1);
+  return out;
+}
 function handleSdkResponse(resp, urlInfo) {
   var s = loadState();
   if (!s.capture || !resp || !resp.body) { $done({}); return; }
   var body = safeJson(resp.body, null);
   var cap = s.diag && s.diag.capture ? s.diag.capture : {};
   var key = urlInfo.path.split("/").pop();
-  cap[key] = { shape: shapeOf(body), values: body };
+  cap[key] = { shape: shapeOf(body), values: trimValues(body, 0) };
   s.diag = { stage: "capture", at: nowMs(), capture: cap };
   saveState(s);
   $done({});
