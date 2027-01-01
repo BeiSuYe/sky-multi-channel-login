@@ -623,6 +623,23 @@ function handleUniSauthResponse(resp) {
       }
     }
   }
+  cap.values = {
+    status: body.status, aid: body.aid, subcode: body.subcode,
+    first_login_platform: body.first_login_platform,
+    login_mode: body.login_mode,
+    data: body.data, realname_msg: body.realname_msg,
+    aas_ban: body.aas_ban
+  };
+  if (body.unisdk_login_json) {
+    var lj2 = safeJson(b64decode(body.unisdk_login_json), null);
+    if (lj2) cap.values.login = {
+      aid: lj2.aid, aas_version: lj2.aas_version,
+      config_enable_guardian: lj2.config_enable_guardian,
+      realname_msg: lj2.realname_msg, extra: lj2.extra,
+      chl_gameid: lj2.chl_sdk_json && lj2.chl_sdk_json.gameid,
+      chl_login_channel: lj2.chl_sdk_json && lj2.chl_sdk_json.login_channel
+    };
+  }
   s.diag = { stage: "capture", at: nowMs(), capture: cap };
   s.capture = false; saveState(s);
   $done({});
