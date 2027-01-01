@@ -532,15 +532,22 @@ function handleUniSauthRequest(req) {
   seed.login_channel = "netease";
   seed.sdk_udid = String(body.udid || "");
   delete seed.hostid; delete seed.sdklog;
+  var sauthStr = [];
+  for (var sk in seed) sauthStr.push(sk + "=" + String(seed[sk]));
   var props = {
     SAUTH_JSON: JSON.stringify(seed),
+    SAUTH_STR: sauthStr.join("&"),
+    PLATFORM: "ios", PAY_CHANNEL: "netease",
+    FULL_UIN: acc.name,
     LOGIN_CHANNEL: "netease", APP_CHANNEL: "netease",
     SOURCE_APP_CHANNEL: "netease", SOURCE_PLATFORM: "ios",
     UID: acc.uid, UIN: acc.uid, CHANNEL_UID: acc.uid,
     SDK_CHANNEL_ID: "netease", SESSION: acc.token,
     EXT_ACCESS_TOKEN: "", EXT_ACCOUNT_ID: ""
   };
-  var loginJson = { sdkuid: acc.uid, username: acc.name, props: props };
+  var loginJson = { sdkuid: acc.uid, username: acc.name,
+    sessionid: acc.token, login_channel: "netease", platform: "ios",
+    app_channel: "app_store", props: props };
   diag(s, { stage: "uni_sauth_local", uid: acc.uid }); saveState(s);
   jsonResponse(200, { code: 200,
     unisdk_login_json: b64encode(JSON.stringify(loginJson)) });
@@ -620,7 +627,7 @@ function main() {
       return;
     }
     if (path === "/mpay/api/users/login/qrcode/exchange_token") {
-      if (isResp) handleExchangeResponse(req, resp); else $done({});
+      if (!isResp) handleExchangeResponse(req, resp); else $done({});
       return;
     }
     if (path.indexOf("/mpay/api/users/") === 0) {
