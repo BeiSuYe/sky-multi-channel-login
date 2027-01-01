@@ -545,7 +545,7 @@ function handleUniSauthRequest(req) {
   if (!acc) { $done({}); return; }
   var body = safeJson(req.body, {}) || {};
   var nowSec = Math.floor(nowMs() / 1000);
-  var aid = body.aid !== undefined ? String(body.aid) : "aecfs5n2y";
+  var aid = "471321573";
   var udid = typeof body.udid === "string" && body.udid ? body.udid :
     (typeof body.sdk_udid === "string" && body.sdk_udid ? body.sdk_udid :
     fakeToken(8, acc.uid + "udid") + "-" + fakeToken(4, acc.uid + "u2") +
@@ -565,7 +565,7 @@ function handleUniSauthRequest(req) {
     refresh_expires_in: "",
     realname_msg: { realname_status: "1", is_adult: "1" },
     chl_sdk_json: chl,
-    aas_version: "v2", config_enable_guardian: false,
+    aas_version: "v3", config_enable_guardian: true,
     extra: { sdk_open_id: "", external_username: "", external_name: "",
       login_type: "", need_query_realname_guide: 0,
       initial_app_channel: "app_store", origin_login_channel: "",
@@ -578,12 +578,12 @@ function handleUniSauthRequest(req) {
     code: 200, subcode: 0, status: "ok",
     aid: Number(aid) || 0, sdkuid: acc.uid, newtm: nowSec,
     unisdk_login_json: b64encode(JSON.stringify(loginJson)),
-    data: { app_channel: "app_store", login_type: 1 },
+    data: { app_channel: "app_store", login_type: 7 },
     realname_msg: { oversea: false, id_hash: fakeToken(32, acc.uid + "id"),
-      verify_status: 1, birthday: "", age_range: 4, update_guide: 0,
-      age: 25, age_range_v2: 4 },
-    aas_ban: { ban: 0, ban_msg: "" },
-    first_login_platform: "ios", login_mode: "qrcode",
+      verify_status: 2, birthday: "", age_range: 3, update_guide: 1,
+      age: 72, age_range_v2: 4 },
+    aas_ban: { ban: -1, ban_msg: "" },
+    first_login_platform: "ios", login_mode: "normal",
     universal_info: []
   };
   s.diag = { stage: "uni_sauth", at: nowMs(), account: acc.name };
