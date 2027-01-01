@@ -380,7 +380,7 @@ function handlePanelApi(req, apiPath) {
     return;
   }
   if (apiPath === "/skyline-api/capture") {
-    s.capture = true; s.activeId = ""; saveState(s);
+    s.capture = true; s.activeId = ""; s.diag = {}; saveState(s);
     jsonResponse(200, { accounts: s.accounts.map(publicAcc),
       activeId: s.activeId, diag: s.diag });
     return;
@@ -606,6 +606,17 @@ function shapeOf(obj, depth) {
   }
   return out;
 }
+function handleSdkResponse(resp, urlInfo) {
+  var s = loadState();
+  if (!s.capture || !resp || !resp.body) { $done({}); return; }
+  var body = safeJson(resp.body, null);
+  var cap = s.diag && s.diag.capture ? s.diag.capture : {};
+  var key = urlInfo.path.split("/").pop();
+  cap[key] = { shape: shapeOf(body), values: body };
+  s.diag = { stage: "capture", at: nowMs(), capture: cap };
+  saveState(s);
+  $done({});
+}
 function handleUniSauthResponse(resp) {
   var s = loadState();
   if (!s.capture || !resp || !resp.body) { $done({}); return; }
@@ -641,7 +652,7 @@ function handleUniSauthResponse(resp) {
     };
   }
   s.diag = { stage: "capture", at: nowMs(), capture: cap };
-  s.capture = false; saveState(s);
+  saveState(s);
   $done({});
 }
 
@@ -695,6 +706,11 @@ function main() {
   }
   if (/\.radiance\.thatgamecompany\.com$/.test(urlInfo.host)) {
     if (!isResp) handleRedirect(req); else $done({});
+    return;
+  }
+  var sdkPath = path.match(/^\/[a-z0-9_]+\/sdk\/(check_enter|client_query_aas)$/);
+  if (sdkPath) {
+    if (isResp) handleSdkResponse(resp, urlInfo); else $done({});
     return;
   }
   var sauth = path.match(/^\/([a-z0-9_]+)\/sdk\/uni_sauth$/);
