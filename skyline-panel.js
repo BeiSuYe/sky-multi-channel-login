@@ -331,6 +331,7 @@ function panelHtml() {
   "<div class=\"card\"><input id=\"newname\" placeholder=\"新账号名字（可留空）\">" +
   "<button class=\"ghost\" onclick=\"createAcc()\">新建私服账号</button></div>" +
   "<button class=\"big\" onclick=\"openGame()\">打开游戏</button>" +
+  "<button class=\"ghost\" style=\"margin-top:10px\" onclick=\"capture()\">捕获真实登录结构（诊断）</button>" +
   "<div id=\"msg\"></div><div class=\"card diag\" id=\"diag\"></div>" +
   "<script>" +
   "var API='/sky-multi-channel-login/skyline-api';" +
@@ -348,6 +349,7 @@ function panelHtml() {
   "function createAcc(){var n=document.getElementById('newname').value.trim();post('/create',{name:n}).then(function(s){document.getElementById('newname').value='';render(s);msg('已新建并启用')})}" +
   "function enable(id){post('/enable',{id:id}).then(function(s){render(s);msg('已启用，打开游戏即可')})}" +
   "function del(id){if(!confirm('删除这个私服账号？游戏里的存档在服务器上，删了面板账号就找不回这个身份'))return;post('/delete',{id:id}).then(render)}" +
+  "function capture(){post('/capture',{}).then(function(s){render(s);msg('捕获已开启：回游戏用真实账号登录一次，再回面板看诊断')})}" +
   "function openGame(){location.href='com.netease.sky://';setTimeout(function(){msg('没跳转就手动打开光遇')},1200)}" +
   "load();" +
   "</" + "script></body></html>";
@@ -372,6 +374,12 @@ function handlePanelApi(req, apiPath) {
       if (s.accounts[i].id === body.id) s.activeId = body.id;
     }
     saveState(s);
+    jsonResponse(200, { accounts: s.accounts.map(publicAcc),
+      activeId: s.activeId, diag: s.diag });
+    return;
+  }
+  if (apiPath === "/skyline-api/capture") {
+    s.capture = true; s.activeId = ""; saveState(s);
     jsonResponse(200, { accounts: s.accounts.map(publicAcc),
       activeId: s.activeId, diag: s.diag });
     return;
@@ -553,6 +561,38 @@ function handleUniSauthRequest(req) {
     unisdk_login_json: b64encode(JSON.stringify(loginJson)) });
 }
 
+function shapeOf(obj) {
+  var out = {};
+  if (!obj || typeof obj !== "object") return typeof obj;
+  for (var k in obj) {
+    var v = obj[k];
+    out[k] = Array.isArray(v) ? "array" : typeof v +
+      (typeof v === "string" ? "(" + v.length + ")" : "");
+  }
+  return out;
+}
+function handleUniSauthResponse(resp) {
+  var s = loadState();
+  if (!s.capture || !resp || !resp.body) { $done({}); return; }
+  var body = safeJson(resp.body, null);
+  var cap = { outer: shapeOf(body) };
+  if (body && typeof body.unisdk_login_json === "string") {
+    var lj = safeJson(b64decode(body.unisdk_login_json), null);
+    cap.login = shapeOf(lj);
+    if (lj && lj.props !== undefined) {
+      cap.propsType = typeof lj.props;
+      var props = typeof lj.props === "string" ? safeJson(lj.props, null) : lj.props;
+      cap.props = shapeOf(props);
+      if (props && typeof props.SAUTH_JSON === "string") {
+        cap.sauth = shapeOf(safeJson(props.SAUTH_JSON, null));
+      }
+    }
+  }
+  s.diag = { stage: "capture", at: nowMs(), capture: cap };
+  s.capture = false; saveState(s);
+  $done({});
+}
+
 /* ================= 官方域名重定向 ================= */
 function handleRedirect(req) {
   var m = String(req.url).match(/^https?:\/\/[^\/]+(\/.*)?$/);
@@ -609,6 +649,7 @@ function main() {
   if (sauth && (urlInfo.host === "mgbsdk.matrix.netease.com" ||
       /^mgb-[a-z0-9_]+\.unisdk\.netease\.com$/.test(urlInfo.host))) {
     if (!isResp && sauth[1] === GAME_ID) handleUniSauthRequest(req);
+    else if (isResp && sauth[1] === GAME_ID) handleUniSauthResponse(resp);
     else $done({});
     return;
   }
