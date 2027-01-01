@@ -443,6 +443,21 @@ function handleConfig(resp, rawGameId) {
   }
   $done({ body: JSON.stringify(data) });
 }
+function handleCreateLoginRequest(req, urlInfo) {
+  if (mpayGameId(urlInfo) !== GAME_ID) { $done({}); return; }
+  var cv = queryParam(urlInfo, "cv");
+  if (cv === "c3.15.0") { $done({}); return; }
+  var base = req.url.split("?")[0];
+  var parts = urlInfo.query ? urlInfo.query.split("&").filter(Boolean) : [];
+  var replaced = false;
+  for (var i = 0; i < parts.length; i++) {
+    var eq = parts[i].indexOf("=");
+    var k = eq >= 0 ? parts[i].slice(0, eq) : parts[i];
+    if (k === "cv") { parts[i] = "cv=c3.15.0"; replaced = true; }
+  }
+  if (!replaced) parts.push("cv=c3.15.0");
+  $done({ url: base + "?" + parts.join("&") });
+}
 function handleCreateLoginResponse(resp, urlInfo) {
   var s = loadState(), acc = activeAccount(s);
   if (mpayGameId(urlInfo) !== GAME_ID || respStatus(resp) !== 200 ||
@@ -596,7 +611,8 @@ function main() {
     m = path.match(/^\/mpay\/games\/([^\/]+)\/config$/);
     if (m) { if (isResp) handleConfig(resp, m[1]); else $done({}); return; }
     if (path === "/mpay/api/qrcode/create_login") {
-      if (isResp) handleCreateLoginResponse(resp, urlInfo); else $done({});
+      if (isResp) handleCreateLoginResponse(resp, urlInfo);
+      else handleCreateLoginRequest(req, urlInfo);
       return;
     }
     if (path === "/mpay/api/qrcode/query") {
