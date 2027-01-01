@@ -718,7 +718,17 @@ function main() {
   }
   var sdkPath = path.match(/^\/[a-z0-9_]+\/sdk\/(check_enter|client_query_aas)$/);
   if (sdkPath) {
-    if (isResp) handleSdkResponse(resp, urlInfo); else $done({});
+    if (isResp) { handleSdkResponse(resp, urlInfo); return; }
+    var st = loadState();
+    if (!activeAccount(st)) { $done({}); return; }
+    diag(st, { stage: sdkPath[1] }); saveState(st);
+    if (sdkPath[1] === "check_enter") {
+      jsonResponse(200, { code: 200, subcode: 8,
+        status: "adult no need to role_enter", msg: "", rm: "14",
+        online_msg: null });
+    } else {
+      jsonResponse(200, { code: 200, subcode: 0, status: "ok", msg: "" });
+    }
     return;
   }
   var sauth = path.match(/^\/([a-z0-9_]+)\/sdk\/uni_sauth$/);
