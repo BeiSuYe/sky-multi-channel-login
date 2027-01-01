@@ -1,0 +1,10 @@
+#!name=SkyLine 国际服私服
+#!desc=国际服光遇私服接入（全新版）：官方域名 live/live.ws/skynet/*.support.radiance.thatgamecompany.com 整体重定向到私服 https://skyline.skin，登录走私服账号体系。需开启 MITM、脚本、重写，Loon 证书完全信任。与多渠道登入器、旧 SkyLine 面板版不要同时启用。关闭本插件即恢复官方服。自检页 https://beisuye.github.io/sky-multi-channel-login/skyline-intl-check（需代理开启）
+#!openUrl=https://beisuye.github.io/sky-multi-channel-login/skyline-intl-check
+
+[Script]
+http-request ^https?:\/\/(live|live\.ws|skynet|[a-z0-9-]+\.support)\.radiance\.thatgamecompany\.com\/ script-path=https://beisuye.github.io/sky-multi-channel-login/skyline-intl.js?v=1, requires-body=true, timeout=20, tag=skyline-intl-redirect, enable=true
+http-request ^https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/skyline-intl-check$ script-path=https://beisuye.github.io/sky-multi-channel-login/skyline-intl.js?v=1, requires-body=false, timeout=20, tag=skyline-intl-check, enable=true
+
+[MITM]
+hostname = live.radiance.thatgamecompany.com, live.ws.radiance.thatgamecompany.com, skynet.radiance.thatgamecompany.com, *.support.radiance.thatgamecompany.com, beisuye.github.io
