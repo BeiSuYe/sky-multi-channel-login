@@ -529,36 +529,65 @@ function handleUsersRequest(req, urlInfo) {
 }
 
 /* ================= uni_sauth 本地应答 ================= */
+function fakeToken(len, seedStr) {
+  var out = "";
+  var i = 0;
+  while (out.length < len) {
+    out += sha256Hex(seedStr + ":" + i);
+    i++;
+  }
+  return out.slice(0, len);
+}
 function handleUniSauthRequest(req) {
-  var s = loadState(), acc = activeAccount(s);
-  var body = safeJson(req.body || "", null);
-  if (!acc || !body || String(body.gameid) !== GAME_ID) { $done({}); return; }
-  var seed = {};
-  for (var k in body) seed[k] = body[k];
-  seed.sdkuid = acc.uid;
-  seed.sessionid = acc.token;
-  seed.login_channel = "netease";
-  seed.sdk_udid = String(body.udid || "");
-  delete seed.hostid; delete seed.sdklog;
-  var sauthStr = [];
-  for (var sk in seed) sauthStr.push(sk + "=" + String(seed[sk]));
-  var props = {
-    SAUTH_JSON: JSON.stringify(seed),
-    SAUTH_STR: sauthStr.join("&"),
-    PLATFORM: "ios", PAY_CHANNEL: "netease",
-    FULL_UIN: acc.name,
-    LOGIN_CHANNEL: "netease", APP_CHANNEL: "netease",
-    SOURCE_APP_CHANNEL: "netease", SOURCE_PLATFORM: "ios",
-    UID: acc.uid, UIN: acc.uid, CHANNEL_UID: acc.uid,
-    SDK_CHANNEL_ID: "netease", SESSION: acc.token,
-    EXT_ACCESS_TOKEN: "", EXT_ACCOUNT_ID: ""
+  var s = loadState();
+  var acc = activeAccount(s);
+  if (!acc) { $done({}); return; }
+  var body = safeJson(req.body, {}) || {};
+  var nowSec = Math.floor(nowMs() / 1000);
+  var aid = body.aid !== undefined ? String(body.aid) : "aecfs5n2y";
+  var udid = typeof body.udid === "string" && body.udid ? body.udid :
+    (typeof body.sdk_udid === "string" && body.sdk_udid ? body.sdk_udid :
+    fakeToken(8, acc.uid + "udid") + "-" + fakeToken(4, acc.uid + "u2") +
+    "-4" + fakeToken(3, acc.uid + "u3") + "-a" + fakeToken(3, acc.uid + "u4") +
+    "-" + fakeToken(12, acc.uid + "u5"));
+  var chl = {
+    gameid: GAME_ID, login_channel: "netease", sdkuid: acc.uid,
+    aid: aid, udid: udid, timestamp: String(nowSec),
+    sign: hmacSha256Hex(SIGN_KEY, GAME_ID + "netease" + acc.uid + aid +
+      udid + String(nowSec))
   };
-  var loginJson = { sdkuid: acc.uid, username: acc.name,
-    sessionid: acc.token, login_channel: "netease", platform: "ios",
-    app_channel: "app_store", props: props };
-  diag(s, { stage: "uni_sauth_local", uid: acc.uid }); saveState(s);
-  jsonResponse(200, { code: 200,
-    unisdk_login_json: b64encode(JSON.stringify(loginJson)) });
+  var loginJson = {
+    aid: aid, sdkuid: acc.uid,
+    username: fakeToken(40, acc.uid + acc.token),
+    server_time: nowSec,
+    access_token: "", expires_in: "", refresh_token: "",
+    refresh_expires_in: "",
+    realname_msg: { realname_status: "1", is_adult: "1" },
+    chl_sdk_json: chl,
+    aas_version: "v2", config_enable_guardian: false,
+    extra: { sdk_open_id: "", external_username: "", external_name: "",
+      login_type: "", need_query_realname_guide: 0,
+      initial_app_channel: "app_store", origin_login_channel: "",
+      origin_sdkuid: "" },
+    oauth2: { access_token: fakeToken(292, acc.token + "at"),
+      refresh_token: fakeToken(303, acc.token + "rt") },
+    region: ""
+  };
+  var outer = {
+    code: 200, subcode: 0, status: "ok",
+    aid: Number(aid) || 0, sdkuid: acc.uid, newtm: nowSec,
+    unisdk_login_json: b64encode(JSON.stringify(loginJson)),
+    data: { app_channel: "app_store", login_type: 1 },
+    realname_msg: { oversea: false, id_hash: fakeToken(32, acc.uid + "id"),
+      verify_status: 1, birthday: "", age_range: 4, update_guide: 0,
+      age: 25, age_range_v2: 4 },
+    aas_ban: { ban: 0, ban_msg: "" },
+    first_login_platform: "ios", login_mode: "qrcode",
+    universal_info: []
+  };
+  s.diag = { stage: "uni_sauth", at: nowMs(), account: acc.name };
+  saveState(s);
+  jsonResponse(200, outer);
 }
 
 function shapeOf(obj, depth) {
