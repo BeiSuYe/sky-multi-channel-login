@@ -1,5 +1,6 @@
 /* SkyLine Panel for Loon：面板建私服账号，脚本接管渠道登录并重定向官方域名到自部署服务器 */
 var GAME_ID = "ma75";
+var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu";
 var TARGET_HOST = "47.86.33.154:25565";
 var TARGET = "http://" + TARGET_HOST;
 var CURRENT_PHASE = "request";
