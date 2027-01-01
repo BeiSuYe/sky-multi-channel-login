@@ -716,6 +716,11 @@ function main() {
     if (!isResp) handleRedirect(req); else $done({});
     return;
   }
+  if (host === "ma75.list.inner.netease.com") {
+    if (isResp) handleSdkResponse(resp, urlInfo);
+    else { var st2 = loadState(); diag(st2, { stage: "list_inner", path: path }); saveState(st2); $done({}); }
+    return;
+  }
   var sdkPath = path.match(/^\/[a-z0-9_]+\/sdk\/(check_enter|client_query_aas)$/);
   if (sdkPath) {
     if (isResp) { handleSdkResponse(resp, urlInfo); return; }
