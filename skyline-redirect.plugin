@@ -1,0 +1,10 @@
+#!name=SkyLine Redirect
+#!desc=光·遇官方域名重定向到自部署 SkyLine 服务器 47.86.33.154:25565（无域名测试版）。需开启 MITM、脚本、重写，证书完全信任。关闭插件即恢复官方服。
+#!openUrl=http://47.86.33.154:25565/
+
+[Script]
+http-request ^https?:\/\/(live|live\.ws|skynet)\.radiance\.thatgamecompany\.com\/ script-path=https://beisuye.github.io/sky-multi-channel-login/skyline-redirect.js, requires-body=true, timeout=20, tag=skyline-redirect, enable=true
+http-request ^https?:\/\/[a-z0-9-]+\.support\.radiance\.thatgamecompany\.com\/ script-path=https://beisuye.github.io/sky-multi-channel-login/skyline-redirect.js, requires-body=true, timeout=20, tag=skyline-redirect-support, enable=true
+
+[MITM]
+hostname = live.radiance.thatgamecompany.com, live.ws.radiance.thatgamecompany.com, skynet.radiance.thatgamecompany.com, *.support.radiance.thatgamecompany.com
