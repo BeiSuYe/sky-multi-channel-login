@@ -1,11 +1,11 @@
 name: Sky Multi-Channel Login
-desc: 网易多游戏多渠道登入器（自研版 1.11.0）：光·遇/明日之后/第五人格/阴阳师/蛋仔派对/实况足球，iOS官服/安卓官服/华为/荣耀/vivo/OPPO/B站/4399/九游/快手/233乐园/应用宝（各游戏渠道矩阵不同）。控制台 https://beisuye.github.io/sky-multi-channel-login/（唯一入口，需代理开启）。四平台只启用一个，账号凭证各平台独立不互通
-version: 1.11.0
+desc: 网易多游戏多渠道登入器（自研版 1.12.0）：光·遇/明日之后/第五人格/阴阳师/蛋仔派对/实况足球，iOS官服/安卓官服/华为/荣耀/vivo/OPPO/B站/4399/九游/快手/233乐园/应用宝（各游戏渠道矩阵不同）。控制台 https://beisuye.github.io/sky-multi-channel-login/（唯一入口，需代理开启）。四平台只启用一个，账号凭证各平台独立不互通
+version: 1.12.0
 openUrl: https://beisuye.github.io/sky-multi-channel-login/
 
 script-providers:
   sky-multi-channel-login:
-    url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.11.0-r3
+    url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.12.0
     interval: 3600
 
 http:
@@ -128,5 +128,11 @@ http:
       name: sky-multi-channel-login
       type: response
       require-body: true
+      timeout: 20
+      max-size: 16777216
+    - match: ^http://mikasa\.ackerman/login/onRecheckSuccess
+      name: sky-multi-channel-login
+      type: request
+      require-body: false
       timeout: 20
       max-size: 16777216

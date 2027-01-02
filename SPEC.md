@@ -1,7 +1,7 @@
 # Sky Multi-Channel Login 机制拆解与架构规格
 
 > 网易多游戏多渠道登入器（自研净室重写版）规格书
-> 当前发布版本：1.10.0，构建标识 1.10.0-r2（以仓库根目录 `version.json` 为准；脚本 `VERSION`、三平台规则文件版本与脚本 URL 查询串、README 版本行与更新记录须同值。版本号只在大改动时升级，小修改不升版；本文档修订本身不升版本号）
+> 当前发布版本：1.12.0，构建标识 1.12.0（以仓库根目录 `version.json` 为准；脚本 `VERSION`、三平台规则文件版本与脚本 URL 查询串、README 版本行与更新记录须同值。版本号只在大改动时升级，小修改不升版；本文档修订本身不升版本号）
 > 形态：Stash（.stoverride）/ Loon（.plugin）/ Shadowrocket（.sgmodule）/ ProxyPin（.proxypin.json）四平台共用同一份脚本 `sky-multi-channel-login.js`，核心登录逻辑不分叉，平台差异收敛在脚本适配层；控制台唯一入口 https://beisuye.github.io/sky-multi-channel-login/ ；不越狱、不改 IPA、不重签名。
 > 托管：公开仓库 `BeiSuYe/sky-multi-channel-login` 与 GitHub Pages 同域托管面板 `index.html`、脚本、三平台规则文件与 `version.json`；私有备份仓库同步备份，不作为对外分发入口。用户导入一次后经订阅刷新自动拉取脚本更新，面板「检查更新」为手动触发（见 3.3、8.3、20.6）。
 
@@ -1234,3 +1234,94 @@ clearLoginState：停轮询、调 /api/login/cancel 清
 `?v=1.11.0-r3`，四平台规则同步，ProxyPin 纯内嵌
 重新生成无 remoteUrl。真机待验证，未实测不声称
 可用。
+
+### 27.4 1.11.0-r4 浮层二维码与网页登录按钮顺序
+
+小修不升版。登录浮层内 DOM 顺序为 qrbox 在上、
+loginarea 在其正下方、loginmsg 最后；二维码等待态
+只要服务端返回 url 即在二维码正下方显示「网页登录」
+按钮（qrImage 等待态同样），不再按所选登录方式隐藏
+该按钮。qrbox 隐藏时 display:none 不占位，短信表单、
+登录方式选择、选账号、授权与成功态不受影响。
+关闭按钮保留，关闭/点遮罩停轮询清会话、重开重新
+发起等 27.3 口径不变，其余全部不变。构建标识
+1.11.0-r4，查询串 `?v=1.11.0-r4`，四平台规则同步，
+ProxyPin 纯内嵌重新生成无 remoteUrl。真机待验证，
+未实测不声称可用。
+
+## 28. 同步原版 v2.2.1（1.12.0，合并 1.11.0-r4）
+
+上游水位更新：原版 Naptila/netease-android v2.2.1，提交
+`643eafc`（此前水位 v2.2.0 / `6bc16d6`）。逐段对照 diff
+（主脚本约 +321/-43），机制对齐、用自研代码实现，不整段
+复制，保留 GPL-3.0 与致谢。diff 安全审查无可疑外发：
+新增外发仅九游验证回调假域名
+`http://mikasa.ackerman/login/onRecheckSuccess`（被规则
+拦截本地应答，不真实外发）与 uni_sauth 续期重放直连原
+uni_sauth 地址。1.11.0-r4（浮层二维码在上、网页登录
+按钮正下方）此前未单独推送，本版一并合并。大改升版：
+构建标识 1.12.0，查询串 `?v=1.12.0`，四平台规则
+16→17 条，ProxyPin 纯内嵌重新生成无 remoteUrl，升级
+需删旧插件/模块/覆写重新导入确认 17 条（只刷新订阅
+不够），MITM 仍 11 域名无新增。
+
+### 28.1 九游短信二次安全验证
+
+发短信/登录响应 code 112/113/213 且 data 带
+authUrl/auth_url 时不再直接报错：把验证地址的
+redirect_uri 替换/追加为回调假域名，生成 rid 存
+state.pendingUcRecheck{rid,authCode,createdAt}，适配器
+回 status=need_recheck（rid/recheckAction/authUrl，
+session 带 phone/smsCode 供续走）。无验证地址仍回
+风控错误。send/login 请求在带 authCode 时请求体加
+authCode 字段；发短信 SI 过期重试在带 authCode 时不
+触发。面板在登录浮层之上弹全屏验证浮层（z-index
+2147483647、顶栏「九游安全验证」+「新窗口打开」+
+「取消」、提示条、iframe 加载 authUrl）；完成双通道：
+回调页 postMessage{type:uc_recheck_ok,rid,authCode}
+（校验 rid）或每 600ms 轮询 `/api/uc/recheck_poll`
+（pending 有 authCode、rid 匹配、15 分钟内一次性返回
+并清空）；完成后按 action 自动带 authCode 重走发短信
+或登录。取消关浮层并提示已取消；关登录浮层
+clearLoginState 连带关验证浮层、停轮询、清监听，
+/api/login/cancel 连带清 pendingUcRecheck，不残留。
+回调拦截：四平台各加一条 request 规则
+`^http://mikasa\.ackerman/login/onRecheckSuccess`
+（Loon/Stash/小火箭独立规则，ProxyPin 并入单条宽
+正则并在 ppIsTargetRequest 放行），脚本入口在面板
+匹配前拦截，从 query 取 auth_code/authCode/token/st/
+code 存入 pending 并回回调 HTML（postMessage 父页面/
+打开者、500ms 后尝试关窗、带返回面板链接）。假域名
+不进 MITM（http 明文拦截）。
+
+### 28.2 扫码缓存提前失效修复
+
+refreshSavedQrToken 回调改对象 {ok,token,rejected}，
+请求头加 X-Netease-Bypass: 1；rejected 判定 http
+401/403 或 api code 400/401/403。请求阶段预刷新记录
+didPreRefresh（续期成功）/preRefreshRejected，plan 新增
+savedQrReplay{url,signPrefix,hasGas,escapeSlash,
+didPreRefresh,preRefreshRejected,commonSdk,userAgent,
+rewritten}（applyRewrite 时补齐改写体与签名信息，
+plan 仍为本地 FIFO 队列语义）。响应阶段重构为
+process(status,bodyText) 可重入：保存记录 code 401 时，
+refresh_token 仍有效（JWT exp 余量 60 秒）且未预刷新/
+未被拒则先续期、更新保存记录 access_token，再重放原
+改写请求（新 token 替换 access_token、保留
+escapeSlash、gas 时新 ts/nonce 重签、带旁路头与原
+commonSdk/userAgent）；重放 http 200 且 code 200 则以
+重放响应替换最终响应走正常回填、同步 plan.payload
+access_token、诊断记 saved_qr_401_recovered，不删
+记录；重放仍 401 或续期被拒才删记录；网络等不确定
+情况不删；无有效 refresh/无 replay/已预刷新/预刷新
+被拒删记录（旧行为）。登录成功回存改走
+syncSavedQrOauth2：refresh_token 变化才更新，
+access_token 仅新 JWT exp 更晚才覆盖 sauth 并同步
+savedQrSauth 指针。华为已通路径回归保护：签名原始
+时间戳、session-first、固定桥接身份、devices/users
+本地应答不回退。
+
+真机待验证：重导入 17 条规则、九游短信二次验证全
+流程、扫码缓存免扫与 401 恢复、浮层顺序与关闭清理、
+华为秒登回归；SkyLine 插件与登入器不要同时启用。
+未实测不声称可用。

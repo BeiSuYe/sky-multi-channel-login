@@ -7,15 +7,15 @@
  * 蛋仔派对 u5 / 实况足球 ma78；各游戏渠道矩阵见 GAMES（OPPO、快手
  * 只挂对应游戏，光遇无 OPPO/抖音/真我入口）。其他网易 MPay 游戏
  * 通用开启原生扫码登录。机制对照原版 Naptila/netease-android
- * v2.2.0（提交 6bc16d6）逐项对齐、用自研代码实现，GPL-3.0。
+ * v2.2.1（提交 643eafc）逐项对齐、用自研代码实现，GPL-3.0。
  * 机制依据 SPEC.md 记录的协议事实自行实现；未真机验证的细节在代码中标注 TODO。
  * 凭证只保存在本机代理 App 持久化存储（明文 JSON，四平台各自独立、不互通），
  * 不外发任何第三方服务器。
  */
 "use strict";
 
-var VERSION = "1.11.0";
-var BUILD = "1.11.0-r3"; // 构建标识，面板自检显示，确认是否拉到新脚本
+var VERSION = "1.12.0";
+var BUILD = "1.12.0"; // 构建标识，面板自检显示，确认是否拉到新脚本
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";
@@ -434,6 +434,7 @@ function defaultState() {
     savedQrSauth: null,          // ma75 最近记住的第三方扫码记录
     savedQrUsers: {},            // ma75 uid -> 记住的第三方扫码记录（最多 10）
     pendingLogin: {},            // channelId -> 服务端登录 session（不回传面板）
+    pendingUcRecheck: null,      // 九游二次验证 {rid,authCode,createdAt}（v2.2.1）
     settings: { rememberQr: false }
   };
 }
@@ -577,6 +578,7 @@ function loadState() {
     } else if (parsed.settings.rememberQr === undefined) {
       parsed.settings.rememberQr = base.settings.rememberQr;
     }
+    if (!isPlainObject(parsed.pendingUcRecheck)) parsed.pendingUcRecheck = null;
     migrateAccounts(parsed);
     return attachBase(parsed);
   } catch (e) { return attachBase(defaultState()); }
@@ -961,10 +963,16 @@ function jwtExpSec(token) {
     return Number(obj && obj.exp) || 0;
   } catch (e) { return 0; }
 }
-/* 用保存的 refresh_token 换新 access_token；失败回调空串不阻断登录。 */
+/* 用保存的 refresh_token 换新 access_token（对齐原版 v2.2.1）：
+   回调 {ok,token,rejected}；rejected 表示服务端明确拒绝（http
+   401/403 或 api code 400/401/403），与网络等不确定失败区分，
+   供响应阶段决定是否清理保存记录。失败不阻断登录。 */
 function refreshSavedQrToken(game, reqUrl, refreshToken, cb) {
+  const fail = function (rejected) {
+    cb({ ok: false, token: "", rejected: !!rejected });
+  };
   const m = /^(https:\/\/[^/]+)(\/[^/]+\/sdk)\/uni_sauth/.exec(String(reqUrl || ""));
-  if (!game || !game.signKey || !refreshToken || !m) { cb(""); return; }
+  if (!game || !game.signKey || !refreshToken || !m) { fail(false); return; }
   const path = m[2] + "/iam/oauth2/refresh";
   const body = JSON.stringify({ refresh_token: refreshToken });
   const ts = String(Math.floor(nowMs() / 1000));
@@ -978,20 +986,96 @@ function refreshSavedQrToken(game, reqUrl, refreshToken, cb) {
       "X-Gas-Timestamp": ts,
       "X-Gas-Nonce": nonce,
       "X-Client-Sign": sign,
-      "X-Common-SDK": "ios=2.9.3"
+      "X-Common-SDK": "ios=2.9.3",
+      "X-Netease-Bypass": "1"
     },
     body: body
   }, function (err, res) {
-    if (err || !res) { cb(""); return; }
+    if (err || !res) { fail(false); return; }
     const d = isPlainObject(res.json) ? res.json : {};
     const tok = (typeof d.access_token === "string" && d.access_token) ||
       (isPlainObject(d.data) && typeof d.data.access_token === "string"
         ? d.data.access_token : "") ||
       (isPlainObject(d.oauth2) && typeof d.oauth2.access_token === "string"
         ? d.oauth2.access_token : "");
-    cb(res.status === 200 && (d.code === 200 || d.code === "200") && tok
-      ? tok : "");
+    if (res.status === 200 && (d.code === 200 || d.code === "200") && tok) {
+      cb({ ok: true, token: tok, rejected: false });
+      return;
+    }
+    const apiCode = Number(d.code);
+    fail(res.status === 401 || res.status === 403 ||
+      apiCode === 400 || apiCode === 401 || apiCode === 403);
   });
+}
+
+/* 登录成功后把 oauth2 的 refresh/access token 同步回保存记录
+   （对齐原版 v2.2.1 syncSavedQrOauth2）：refresh 变化才更新，
+   access 仅当新 JWT exp 更晚才覆盖，避免旧 token 回写。 */
+function syncSavedQrOauth2(state, gameId, uid, loginJson) {
+  const oauth2 = isPlainObject(loginJson) && isPlainObject(loginJson.oauth2)
+    ? loginJson.oauth2 : null;
+  if (!uid || !oauth2) return false;
+  const rec = findSavedQrUser(state, gameId, uid);
+  if (!rec) return false;
+  let changed = false;
+  const rt = typeof oauth2.refresh_token === "string" ? oauth2.refresh_token : "";
+  if (rt && rt !== rec.refreshToken) {
+    rec.refreshToken = rt;
+    rec.refreshUpdatedAt = nowMs();
+    changed = true;
+  }
+  const at = typeof oauth2.access_token === "string" ? oauth2.access_token : "";
+  const newExp = jwtExpSec(at);
+  if (at && newExp > 0) {
+    const curExp = jwtExpSec(isPlainObject(rec.sauth)
+      ? rec.sauth.access_token : "");
+    if (!curExp || newExp > curExp) {
+      rec.sauth = Object.assign({}, isPlainObject(rec.sauth) ? rec.sauth : {},
+        { access_token: at });
+      rec.refreshedAt = nowMs();
+      changed = true;
+    }
+  }
+  if (changed) {
+    const view = savedQrView(state, gameId);
+    if (isPlainObject(view.savedQrSauth) &&
+        String(view.savedQrSauth.uid || "") === String(uid)) {
+      view.savedQrSauth = rec;
+    }
+  }
+  return changed;
+}
+
+/* uni_sauth 响应 401 后用新 access_token 重放原改写请求
+   （对齐原版 v2.2.1）：保留 escapeSlash，gas 换新 ts/nonce 重签，
+   带旁路头防脚本重入。回调 (err,res)，res 形态同 httpRequest。 */
+function replaySavedQrUniSauth(game, rp, newTok, cb) {
+  if (!game || !game.signKey || !isPlainObject(rp) ||
+      !isPlainObject(rp.rewritten) || !newTok || !rp.url) {
+    cb({ stage: "replay", message: "replay 参数不全" }, null);
+    return;
+  }
+  const rObj = Object.assign({}, rp.rewritten, { access_token: newTok });
+  const rRaw = JSON.stringify(rObj);
+  const rBody = rp.escapeSlash ? rRaw.replace(/\//g, "\\/") : rRaw;
+  const headers = {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+    "X-Netease-Bypass": "1"
+  };
+  if (rp.commonSdk) headers["X-Common-SDK"] = rp.commonSdk;
+  if (rp.userAgent) headers["User-Agent"] = rp.userAgent;
+  let gas = "";
+  if (rp.hasGas) {
+    const ts = String(Math.floor(nowMs() / 1000));
+    const nonce = randHex(32).toUpperCase();
+    headers["X-Gas-Timestamp"] = ts;
+    headers["X-Gas-Nonce"] = nonce;
+    gas = "\n" + ts + "\n" + nonce;
+  }
+  headers["X-Client-Sign"] = hmacSha256Hex(game.signKey,
+    String(rp.signPrefix || "") + rBody + gas);
+  httpRequest("POST", rp.url, { headers: headers, body: rBody }, cb);
 }
 
 
@@ -1316,6 +1400,18 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
     if (headerGet(headers, "Content-Length") !== undefined) {
       headerSet(headers, "Content-Length", String(utf8Bytes(newBody).length));
     }
+    if (planExtra && isPlainObject(planExtra.savedQrReplay)) {
+      // 响应阶段 401 续期重放所需信息（对齐原版 v2.2.1）
+      const rp = planExtra.savedQrReplay;
+      rp.url = req.url;
+      rp.signPrefix = method + urlInfo.path +
+        (urlInfo.query ? "?" + urlInfo.query : "");
+      rp.hasGas = !!(headerGet(req.headers, "X-Gas-Timestamp") &&
+        headerGet(req.headers, "X-Gas-Nonce"));
+      rp.commonSdk = headerGet(req.headers, "X-Common-SDK") || "";
+      rp.userAgent = headerGet(req.headers, "User-Agent") || "";
+      rp.rewritten = safeJson(JSON.stringify(body), {});
+    }
     const plan = { at: nowMs(), gameId: gid, mode: mode, uid: String(body.sdkuid || ""),
       sessionToken: String(body.sessionid || ""),
       payload: safeJson(JSON.stringify(body), {}) };
@@ -1448,6 +1544,8 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
     // official 真扫/记住的第三方渠道：用捕获或保存的 SAUTH 构造会话改写。
     // 保存记录的 access_token 临近过期时先续期再改写（异步），
     // 续期失败沿用原 token，不阻断登录。
+    let didPreRefresh = false;
+    let preRefreshRejected = false;
     const proceedScanned = function () {
     const sq = activeQrSauth
       ? Object.assign({}, activeQrSauth.sauth) : null;
@@ -1496,6 +1594,11 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
         ? String(savedQrSauth.uid || "") : "",
       qrRefreshUid: (rememberQrOn(state) && activeQrSauth && activeQrSauth.uid)
         ? String(activeQrSauth.uid) : "",
+      savedQrReplay: (!recentQrSauth && savedQrSauth) ? {
+        escapeSlash: loginCh !== "huawei" && loginCh !== "honor_sdk",
+        didPreRefresh: didPreRefresh,
+        preRefreshRejected: preRefreshRejected
+      } : null,
       escapeSlash: loginCh !== "huawei" && loginCh !== "honor_sdk" });
     };
     if (!recentQrSauth && savedQrSauth && savedQrSauth.refreshToken &&
@@ -1506,12 +1609,15 @@ function handleUniSauthRequest(req, urlInfo, pathGameId) {
       if ((!refExp || nowSec < refExp - 60) &&
           (!tokExp || nowSec >= tokExp - 43200)) {
         refreshSavedQrToken(game, req.url, savedQrSauth.refreshToken,
-          function (newTok) {
-            if (newTok) {
+          function (refRes) {
+            if (refRes && refRes.ok && refRes.token) {
               savedQrSauth.sauth = Object.assign({}, savedQrSauth.sauth,
-                { access_token: newTok });
+                { access_token: refRes.token });
               savedQrSauth.refreshedAt = nowMs();
+              didPreRefresh = true;
               saveState(state);
+            } else if (refRes && refRes.rejected) {
+              preRefreshRejected = true;
             }
             proceedScanned();
           });
@@ -1695,11 +1801,12 @@ function handleUniSauthResponse(req, resp, pathGameId) {
   const gid = pathGameId;
   const plan = takePlan(gid);
   if (plan && plan.gameId && plan.gameId !== gid) { $done({}); return; }
-  const status = respStatus(resp);
   if (!plan || !isPlainObject(plan.payload) || !resp || !resp.body) {
     $done({}); return;
   }
   const state = loadState();
+  // 正常回填处理；401 续期重放成功时以重放响应再走一遍本函数
+  const process = function (status, bodyText) {
   const fail = function (reason) {
     recordMpayDiag(state, { stage: "uni_sauth_response", httpStatus: status,
       gameId: gid, uniSauthBackfill: reason });
@@ -1707,27 +1814,15 @@ function handleUniSauthResponse(req, resp, pathGameId) {
     $done({});
   };
   if (status !== 200) { fail("http_not_200"); return; }
-  const body = safeJson(resp.body, null);
-  // 保存的扫码记录被服务端判失效（401）时清掉，避免每次重开都撞失效凭证
-  if (plan.savedQrUid && isPlainObject(body) &&
-      (body.code === 401 || body.code === "401")) {
-    dropSavedQrUser(state, gid, plan.savedQrUid);
-    saveState(state);
-  }
+  const body = safeJson(bodyText, null);
   if (!isPlainObject(body) || (body.code !== 200 && body.code !== "200") ||
       typeof body.unisdk_login_json !== "string") { fail("code_not_200"); return; }
   const loginJson = safeJson(b64decode(body.unisdk_login_json), null);
   if (!isPlainObject(loginJson)) { fail("login_json_invalid"); return; }
-  // 登录成功回存新的 refresh_token，供下次临近过期时滚动续期
-  if (plan.qrRefreshUid && isPlainObject(loginJson.oauth2) &&
-      typeof loginJson.oauth2.refresh_token === "string" &&
-      loginJson.oauth2.refresh_token) {
-    const rec = findSavedQrUser(state, gid, plan.qrRefreshUid);
-    if (rec) {
-      rec.refreshToken = loginJson.oauth2.refresh_token;
-      rec.refreshUpdatedAt = nowMs();
-      saveState(state);
-    }
+  // 登录成功同步 oauth2（refresh/access）回保存记录（v2.2.1）
+  if (plan.qrRefreshUid &&
+      syncSavedQrOauth2(state, gid, plan.qrRefreshUid, loginJson)) {
+    saveState(state);
   }
   let props = loginJson.props;
   let propsWasString = false;
@@ -1862,6 +1957,75 @@ function handleUniSauthResponse(req, resp, pathGameId) {
     gameId: gid, uniSauthBackfill: "ok" });
   saveState(state);
   $done({ body: JSON.stringify(body) });
+  };
+  const status = respStatus(resp);
+  const firstBody = safeJson(resp.body, null);
+  const is401 = isPlainObject(firstBody) &&
+    (firstBody.code === 401 || firstBody.code === "401");
+  if (!plan.savedQrUid || !is401) { process(status, resp.body); return; }
+  // 保存扫码记录被判 401（对齐原版 v2.2.1 提前失效修复）：
+  // refresh 仍有效且请求阶段未预刷新/未被拒时，先续期再重放原
+  // 改写请求；重放成功以重放响应替换并保留记录；重放仍 401 或
+  // 续期被服务端明确拒绝才清理；网络等不确定失败不删，防误清理。
+  const rec = findSavedQrUser(state, gid, plan.savedQrUid);
+  const rp = isPlainObject(plan.savedQrReplay) ? plan.savedQrReplay : null;
+  const nowSec = Math.floor(nowMs() / 1000);
+  const refExp = rec && rec.refreshToken ? jwtExpSec(rec.refreshToken) : 0;
+  const refValid = !!(rec && rec.refreshToken &&
+    (!refExp || nowSec < refExp - 60));
+  const dropAndProcess = function () {
+    dropSavedQrUser(state, gid, plan.savedQrUid);
+    saveState(state);
+    process(status, resp.body);
+  };
+  if (!rp || !refValid || rp.didPreRefresh || rp.preRefreshRejected) {
+    dropAndProcess();
+    return;
+  }
+  refreshSavedQrToken(GAMES[gid], rp.url, rec.refreshToken,
+    function (refRes) {
+      if (!refRes || !refRes.ok || !refRes.token) {
+        if (refRes && refRes.rejected) dropAndProcess();
+        else process(status, resp.body); // 不确定失败保留记录
+        return;
+      }
+      rec.sauth = Object.assign({}, isPlainObject(rec.sauth) ? rec.sauth : {},
+        { access_token: refRes.token });
+      rec.refreshedAt = nowMs();
+      const view = savedQrView(state, gid);
+      if (isPlainObject(view.savedQrSauth) &&
+          String(view.savedQrSauth.uid || "") === String(plan.savedQrUid)) {
+        view.savedQrSauth = rec;
+      }
+      saveState(state);
+      replaySavedQrUniSauth(GAMES[gid], rp, refRes.token,
+        function (err, replay) {
+          const replayBody = !err && replay && typeof replay.body === "string"
+            ? safeJson(replay.body, null) : null;
+          if (replay && replay.status === 200 && isPlainObject(replayBody) &&
+              (replayBody.code === 200 || replayBody.code === "200")) {
+            if (isPlainObject(plan.payload)) {
+              plan.payload.access_token = refRes.token;
+            }
+            if (isPlainObject(plan.extraSeed) &&
+                plan.extraSeed.access_token !== undefined) {
+              plan.extraSeed.access_token = refRes.token;
+            }
+            recordMpayDiag(state, { stage: "uni_sauth_response",
+              httpStatus: 200, gameId: gid,
+              uniSauthBackfill: "saved_qr_401_recovered" });
+            saveState(state);
+            process(200, replay.body);
+            return;
+          }
+          if (isPlainObject(replayBody) &&
+              (replayBody.code === 401 || replayBody.code === "401")) {
+            dropAndProcess();
+            return;
+          }
+          process(status, resp.body); // 重放结果不确定，保留记录
+        });
+    });
 }
 
 /* ---------------- MPay 扫码桥 ---------------- */
@@ -5025,7 +5189,47 @@ function chB_ucCfg(ctx) {
 }
 function chB_ucRiskMsg(code) {
   return "触发九游安全风控(code=" + code +
-    ")，暂不支持自动过验，请稍后重试";
+    ")，未返回验证地址，请稍后重试";
+}
+/* 九游二次安全验证（对齐原版 v2.2.1）：风控响应带 authUrl 时把
+   redirect_uri 改指本地回调规则拦截的假域名，面板弹验证浮层，
+   验证完成回调带 auth_code 回来，再带 authCode 重走原动作。 */
+function chB_ucAppendRedirectUri(rawUrl, cbUrl) {
+  var u = chB_str(rawUrl).trim();
+  if (!u || !cbUrl) return u;
+  var enc = encodeURIComponent(cbUrl);
+  if (/([?&])redirect_uri=[^&#]*/i.test(u)) {
+    return u.replace(/([?&])redirect_uri=[^&#]*/i,
+      "$1redirect_uri=" + enc);
+  }
+  var hashIdx = u.indexOf("#");
+  var base = hashIdx >= 0 ? u.slice(0, hashIdx) : u;
+  var hash = hashIdx >= 0 ? u.slice(hashIdx) : "";
+  return base + (base.indexOf("?") >= 0 ? "&" : "?") +
+    "redirect_uri=" + enc + hash;
+}
+function chB_ucRecheckResult(ctx, action, code, biz, phone, smsCode) {
+  var data = chB_isObj(biz && biz.data) ? biz.data : {};
+  var rawUrl = chB_str(data.authUrl || data.auth_url).trim();
+  if (!rawUrl) return null;
+  var rid = chB_randHex(ctx, 12);
+  if (ctx && ctx.state) {
+    ctx.state.pendingUcRecheck = { rid: rid, authCode: "",
+      createdAt: chB_now(ctx) };
+  }
+  return {
+    kind: "sms",
+    status: "need_recheck",
+    needRecheck: true,
+    rid: rid,
+    recheckAction: action,
+    recheckCode: code,
+    authUrl: chB_ucAppendRedirectUri(rawUrl,
+      "http://mikasa.ackerman/login/onRecheckSuccess"),
+    session: { phone: phone || "", smsCode: smsCode || "" },
+    message: chB_str(biz.state && biz.state.msg) ||
+      "触发九游二次安全验证，请在弹出的验证页中完成验证"
+  };
 }
 function chB_ucIsRisk(code) {
   return code === 112 || code === 113 || code === 213;
@@ -6576,18 +6780,23 @@ var CHANNELS_B = {
         done(chB_err("uc_start", "请输入手机号", 0, "bad_phone"));
         return;
       }
-      if (step === "send") this._sendSms(ctx, phone, done, params.countryCode);
-      else this._loginBySms(ctx, phone, params, done);
+      if (step === "send") {
+        this._sendSms(ctx, phone, done, params.countryCode, params.authCode);
+      } else this._loginBySms(ctx, phone, params, done);
     },
 
-    _sendSms: function (ctx, phone, done, countryCode) {
+    _sendSms: function (ctx, phone, done, countryCode, authCode) {
       var device = chB_ucDevice(ctx);
       var hadSi = !!device.si;
+      var ac = chB_str(authCode).trim();
       var attempt = function (retried) {
-        chB_ucCall(ctx, "unifiedAccount.sendSmsCode", {
+        var sendParams = {
           mobile: phone,
           countryCode: chB_str(countryCode || "86")
-        }, function (err, biz) {
+        };
+        if (ac) sendParams.authCode = ac;
+        chB_ucCall(ctx, "unifiedAccount.sendSmsCode", sendParams,
+        function (err, biz) {
           if (!err && Number(biz.state.code) === 1) {
             chB_diag(ctx, "uc_platform", "uc_send_sms", true, "sms_sent");
             done(null, {
@@ -6598,12 +6807,15 @@ var CHANNELS_B = {
             return;
           }
           if (!err && chB_ucIsRisk(Number(biz.state.code))) {
+            var recheck = chB_ucRecheckResult(ctx, "send_sms",
+              Number(biz.state.code), biz, phone, "");
+            if (recheck) { done(null, recheck); return; }
             done(chB_err("uc_send_sms",
               chB_ucRiskMsg(Number(biz.state.code)),
               biz.httpStatus || 0, biz.state.code));
             return;
           }
-          if (!retried && !err && (hadSi || device.si)) { // 网络/解密失败不重发，避免双发验证码
+          if (!retried && !err && !ac && (hadSi || device.si)) { // 网络/解密失败不重发，避免双发验证码；带 authCode 不重走 SI 初始化
             device.rsaVer = chB_ucCfg(ctx).initialRsaVer;
             device.rsaPubKeyB64 = chB_ucCfg(ctx).initialRsaPubKeyB64;
             device.si = "";
@@ -6683,6 +6895,8 @@ var CHANNELS_B = {
           smsCode: smsCode,
           loginType: 1
         };
+        var loginAc = chB_str(params.authCode).trim();
+        if (loginAc) bizParams.authCode = loginAc;
         if (extra) {
           bizParams.serviceTicket = extra.serviceTicket;
           bizParams.accountId = extra.accountId;
@@ -6724,6 +6938,11 @@ var CHANNELS_B = {
               return;
             }
             if (code !== 1) {
+              if (chB_ucIsRisk(code)) {
+                var recheck = chB_ucRecheckResult(ctx, "login", code, biz,
+                  phone, smsCode);
+                if (recheck) { done(null, recheck); return; }
+              }
               done(chB_err("uc_login", chB_ucIsRisk(code)
                 ? chB_ucRiskMsg(code)
                 : (chB_str(biz.state.msg) || "九游登录失败"),
@@ -10343,10 +10562,11 @@ function renderPanelHtml() {
 "<div class=\"loginmodal\" id=\"loginModal\"><div class=\"loginmodal-card\">",
 "<div class=\"loginmodal-head\"><span id=\"loginModalTitle\">登录</span>",
 "<button class=\"btn modalclose\" id=\"qrClose\">关闭</button></div>",
-"<div id=\"loginarea\"></div><div id=\"qrbox\">",
+"<div id=\"qrbox\">",
 "<div id=\"qrsvg\"></div><div class=\"qrtext\" id=\"qrtext\"></div>",
 "<details class=\"qrfold\" id=\"qrfold\" style=\"display:none\"><summary>二维码原文</summary>",
 "<div class=\"qrtext\" id=\"qrraw\"></div></details></div>",
+"<div id=\"loginarea\"></div>",
 "<div id=\"loginmsg\"></div></div></div>",
 "<div class=\"card\"><h2>自检诊断</h2>",
 "<details class=\"diagdetails\"><summary>展开诊断详情</summary>",
@@ -10405,7 +10625,7 @@ function renderPanelHtml() {
 'function openLoginModal(title){var m=$("loginModal");if(title)$("loginModalTitle").textContent=title;m.className="loginmodal open";m.style.display="flex"}',
 'function hideLoginModal(){var m=$("loginModal");m.className="loginmodal";m.style.display="none"}',
 'function closeLoginModal(){clearLoginState();toast("已关闭登录")}',
-'function clearLoginState(){stopPoll();hideLoginModal();if(typeof hideOppoCaptcha==="function")hideOppoCaptcha();if(typeof closeOppoVerify==="function")closeOppoVerify();oppoStepBusy=false;if(loginChannel)api("/api/login/cancel",{channel:loginChannel}).catch(function(){});loginChannel=null;loginEntry=null;loginSession=null;loginMethod=null;',
+'function clearLoginState(){stopPoll();hideLoginModal();if(typeof hideOppoCaptcha==="function")hideOppoCaptcha();if(typeof closeOppoVerify==="function")closeOppoVerify();if(typeof closeUcRecheckOverlay==="function")closeUcRecheckOverlay();oppoStepBusy=false;if(loginChannel)api("/api/login/cancel",{channel:loginChannel}).catch(function(){});loginChannel=null;loginEntry=null;loginSession=null;loginMethod=null;',
 '$("qrbox").style.display="none";$("qrsvg").innerHTML="";$("qrtext").textContent="";',
 '$("qrraw").textContent="";$("qrfold").style.display="none";showLogin("");loginMsg("")}',
 'function maskTail(v){v=String(v);return v.length<=4?"****":"****"+v.slice(-4)}',
@@ -10586,7 +10806,7 @@ function renderPanelHtml() {
 'if(seq!==pollSeq||channel!==loginChannel||channel!==viewChannel)return;',
 'pollInFlight=false;pollAbort=null;pollStartedAt=0;',
 'if(pr.session)loginSession=pr.session;',
-'if(pr.status==="done"||pr.status==="need_grant"||pr.status==="need_captcha"||pr.status==="need_verify"||pr.captcha||pr.accounts){stopPoll();handleLoginResult(channel,pr)}',
+'if(pr.status==="done"||pr.status==="need_grant"||pr.status==="need_captcha"||pr.status==="need_verify"||pr.status==="need_recheck"||pr.captcha||pr.accounts){stopPoll();handleLoginResult(channel,pr)}',
 'else if(pr.status==="expired"){stopPoll();loginMsg(pr.message||"二维码已过期，重新添加账号")}',
 'else if(!pr.ok&&(pr.code==="network"||pr.code==="http")){loginMsg("网络波动，继续等待确认…");schedulePoll(2500)}',
 'else if(!pr.ok){stopPoll();handleLoginResult(channel,pr)}',
@@ -10737,6 +10957,45 @@ function renderPanelHtml() {
 'fr.addEventListener("load",function(){if(firstLoad){firstLoad=false;return}bindChannel()});',
 'fr.src=r.verifyUrl;ov.appendChild(bar);ov.appendChild(fr);document.body.appendChild(ov);oppoVerifyOv=ov}',
 
+'var ucRecheckOv=null,ucRecheckTimer=null,ucRecheckMsgFn=null;',
+'function closeUcRecheckOverlay(){if(ucRecheckTimer){clearInterval(ucRecheckTimer);ucRecheckTimer=null}',
+'if(ucRecheckMsgFn){window.removeEventListener("message",ucRecheckMsgFn);ucRecheckMsgFn=null}',
+'if(ucRecheckOv&&ucRecheckOv.parentNode)ucRecheckOv.parentNode.removeChild(ucRecheckOv);ucRecheckOv=null}',
+'function openUcRecheck(channel,r){closeUcRecheckOverlay();stopPoll();',
+'var action=r.recheckAction==="login"?"login":"send";var rid=r.rid||"";',
+'var sess=r.session||loginSession||{};var phone=sess.phone||"";var smsCode=sess.smsCode||"";',
+'var done=false;',
+'function finish(code){if(done)return;done=true;closeUcRecheckOverlay();',
+'if(channel!==loginChannel)return;loginMsg("安全验证已通过，正在继续…");',
+'if(action==="login")doStart(channel,{step:"login",phone:phone,smsCode:smsCode,session:loginSession,authCode:code});',
+'else doStart(channel,{step:"send",phone:phone,authCode:code})}',
+'loginMsg(r.message||"触发九游二次安全验证，请在弹出的验证页中完成验证");',
+'var ov=document.createElement("div");',
+'ov.style.cssText="position:fixed;inset:0;z-index:2147483647;background:#fff;display:flex;flex-direction:column";',
+'var bar=document.createElement("div");',
+'bar.style.cssText="height:46px;padding:0 12px;background:#111827;color:#fff;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;flex-shrink:0";',
+'var title=document.createElement("span");title.textContent="九游安全验证";',
+'var right=document.createElement("div");right.style.cssText="display:flex;gap:8px";',
+'var extBtn=document.createElement("button");extBtn.type="button";extBtn.textContent="新窗口打开";',
+'extBtn.style.cssText="background:#2563eb;color:#fff;border:0;border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer";',
+'extBtn.onclick=function(){window.open(r.authUrl,"_blank")};',
+'var cancelBtn=document.createElement("button");cancelBtn.type="button";cancelBtn.textContent="取消";',
+'cancelBtn.style.cssText="background:rgba(255,255,255,.16);color:#fff;border:0;border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer";',
+'cancelBtn.onclick=function(){done=true;closeUcRecheckOverlay();',
+'if(channel===loginChannel)loginMsg("已取消九游安全验证")};',
+'right.appendChild(extBtn);right.appendChild(cancelBtn);bar.appendChild(title);bar.appendChild(right);',
+'var tip=document.createElement("div");',
+'tip.style.cssText="padding:6px 12px;background:#eff6ff;color:#1e40af;font-size:12px;text-align:center;flex-shrink:0";',
+'tip.textContent="如验证页未显示或点击无响应，请点右上角「新窗口打开」完成验证后切回本页";',
+'var fr=document.createElement("iframe");fr.style.cssText="flex:1;width:100%;border:0;background:#fff";',
+'fr.setAttribute("allow","clipboard-read; clipboard-write");fr.src=r.authUrl;',
+'ov.appendChild(bar);ov.appendChild(tip);ov.appendChild(fr);document.body.appendChild(ov);ucRecheckOv=ov;',
+'ucRecheckMsgFn=function(ev){var d=ev&&ev.data;',
+'if(d&&d.type==="uc_recheck_ok"&&d.authCode&&(!rid||!d.rid||String(d.rid)===rid))finish(String(d.authCode))};',
+'window.addEventListener("message",ucRecheckMsgFn);',
+'if(rid){ucRecheckTimer=setInterval(function(){if(done)return;',
+'api("/api/uc/recheck_poll",{rid:rid}).then(function(pr){',
+'if(pr&&pr.done&&pr.authCode)finish(String(pr.authCode))}).catch(function(){})},600)}}',
 'function handleLoginResult(channel,r){',
 'if(!r.ok){loginMsg("登录失败："+(r.error||"未知错误"));return}',
 'if(r.status==="done"){stopPoll();state=r.payload;render();',
@@ -10751,6 +11010,7 @@ function renderPanelHtml() {
 'api("/api/login/poll",{channel:channel,session:loginSession,confirm:1})',
 '.then(function(pr){if(channel!==loginChannel)return;handleLoginResult(channel,pr)})',
 '.catch(function(){gb.disabled=false;loginMsg("授权请求失败，可重试")})};return}',
+'if(r.status==="need_recheck"&&channel==="uc_platform"&&r.authUrl){stopPoll();openUcRecheck(channel,r);return}',
 'if(r.status==="need_captcha"&&channel==="oppo"){stopPoll();showOppoCaptcha(r);return}',
 'if(r.status==="need_verify"&&channel==="oppo"){stopPoll();openOppoVerify(r);return}',
 'if(r.captcha){stopPoll();showCaptcha(channel,r);return}',
@@ -10769,6 +11029,8 @@ function renderPanelHtml() {
 '$("qrfold").style.display="none";',
 '$("qrsvg").innerHTML="<img alt=\\"登录二维码\\" src=\\""+esc(r.qrImage)+"\\">"}',
 'else $("qrbox").style.display="none";',
+'if(r.url)showLogin("<div class=\\"form\\"><a href=\\""+esc(r.url)+"\\""+((r.url.indexOf("http")===0&&!r.urlSamePage)?" target=\\"_blank\\"":"")+">"+',
+'"<button class=\\"btn primary\\" style=\\"width:100%\\">"+esc(r.urlLabel||"网页登录")+"</button></a></div>");',
 'loginMsg(r.message||"用对应 App 扫码确认。保持本页在前台等待，不要切到后台。")}',
 'else if(r.qrText){var qrOk=false;',
 'if(wantQr){$("qrbox").style.display="block";$("qrtext").textContent="";',
@@ -10777,8 +11039,8 @@ function renderPanelHtml() {
 '$("qrtext").textContent=r.url?"二维码生成失败，请用网页登录":"二维码生成失败，请重新添加账号";',
 '$("qrraw").textContent=r.qrText;$("qrfold").style.display="block"}}',
 'else $("qrbox").style.display="none";',
-'if(r.url&&(wantUrl||!qrOk||r.urlSamePage))showLogin("<div class=\\"form\\"><a href=\\""+esc(r.url)+"\\""+((r.url.indexOf("http")===0&&!r.urlSamePage)?" target=\\"_blank\\"":"")+">"+',
-'"<button class=\\"btn"+(wantUrl?" primary":"")+"\\" style=\\"width:100%\\">"+esc(r.urlLabel||"网页登录")+"</button></a></div>");',
+'if(r.url)showLogin("<div class=\\"form\\"><a href=\\""+esc(r.url)+"\\""+((r.url.indexOf("http")===0&&!r.urlSamePage)?" target=\\"_blank\\"":"")+">"+',
+'"<button class=\\"btn primary\\" style=\\"width:100%\\">"+esc(r.urlLabel||"网页登录")+"</button></a></div>");',
 'loginMsg(loginMethod==="web"||loginMethod==="app"?"点按钮完成登录，完成后切回本页前台等待确认，不要关闭本页":',
 'loginMethod==="qr"?(r.message||"用对应 App 扫码确认。保持本页在前台等待，不要切到后台。"):',
 '$("qrraw").textContent?"二维码没生成出来，可展开原文复制，或用网页登录。保持本页在前台等待。":',
@@ -10965,6 +11227,22 @@ function handlePanelApi(req, urlInfo, apiPath) {
     return;
   }
 
+  if (apiPath === "/api/uc/recheck_poll") {
+    const pr = isPlainObject(state.pendingUcRecheck)
+      ? state.pendingUcRecheck : null;
+    const reqRid = String(params.rid || "");
+    if (pr && pr.authCode && (!reqRid || !pr.rid || pr.rid === reqRid) &&
+        nowMs() - Number(pr.createdAt || 0) < 900000) {
+      const ac = String(pr.authCode);
+      state.pendingUcRecheck = null;
+      saveState(state);
+      jsonResponse(200, { ok: true, done: true, authCode: ac });
+      return;
+    }
+    jsonResponse(200, { ok: true, done: false });
+    return;
+  }
+
   if (apiPath === "/api/login/start" || apiPath === "/api/login/poll") {
     const channelId = String(params.channel || "");
     const adapter = CHANNELS[channelId];
@@ -11020,6 +11298,10 @@ function handlePanelApi(req, urlInfo, apiPath) {
         captchaDomain: result.captchaDomain || "",
         verifyUrl: result.verifyUrl || "",
         verifyOrigin: result.verifyOrigin || "",
+        needRecheck: !!result.needRecheck,
+        rid: result.rid || "",
+        recheckAction: result.recheckAction || "",
+        authUrl: result.authUrl || "",
         tip: result.tip || "",
         session: channelId === "huawei" ? (result.session || null)
           : (result.session ? { pending: true,
@@ -11078,6 +11360,7 @@ function handlePanelApi(req, urlInfo, apiPath) {
     // 关弹窗清服务端暂存（含荣耀未授权 grant 凭证）
     const channelId = String(params.channel || "");
     if (state.pendingLogin && channelId) delete state.pendingLogin[scopedKey(gid, channelId)];
+    if (channelId === "uc_platform") state.pendingUcRecheck = null;
     saveState(state);
     jsonResponse(200, { ok: true });
     return;
@@ -11236,6 +11519,46 @@ function htmlEscape(s) {
   return String(s === undefined || s === null ? "" : s)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+/* 九游二次验证回调（对齐原版 v2.2.1）：验证页完成后跳假域名
+   mikasa.ackerman，由新增规则拦截本地应答；auth_code 存入
+   pendingUcRecheck 供面板浮层轮询，回调页同时 postMessage
+   给父页面/打开者双通道通知。 */
+var UC_RECHECK_CB_RE =
+  /^https?:\/\/mikasa\.ackerman\/login\/onRecheckSuccess(?:\?([^#]*))?$/i;
+function renderUcRecheckCallbackHtml(rid, authCode) {
+  const msg = JSON.stringify({ type: "uc_recheck_ok",
+    rid: String(rid || ""), authCode: String(authCode || "") });
+  return "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">" +
+    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
+    "<title>九游安全验证</title></head>" +
+    "<body style=\"background:#000;color:#f5f5f5;font-family:-apple-system,sans-serif;text-align:center;padding:40px 20px\">" +
+    "<h3>" + (authCode ? "验证已通过，正在返回控制面板…" : "未收到验证凭证") + "</h3>" +
+    "<p><a style=\"color:#22c55e\" href=\"" + PANEL_BASE_URL + "\">返回控制面板</a></p>" +
+    "<script>var m=" + msg + ";if(m.authCode){" +
+    "try{if(parent&&parent!==window)parent.postMessage(m,'*')}catch(e){}" +
+    "try{if(opener)opener.postMessage(m,'*')}catch(e){}" +
+    "setTimeout(function(){try{window.close()}catch(e){}},500)}" +
+    "</script></body></html>";
+}
+function handleUcRecheckCallback(req, urlInfo) {
+  const q = parseQuery(urlInfo.query);
+  const ac = String(q.auth_code || q.authCode || q.token || q.st ||
+    q.code || "").trim();
+  const state = loadState();
+  const pr = isPlainObject(state.pendingUcRecheck)
+    ? state.pendingUcRecheck : null;
+  const rid = (pr && pr.rid) || "";
+  if (ac) {
+    state.pendingUcRecheck = Object.assign({}, pr || {},
+      { authCode: ac, createdAt: nowMs() });
+    saveState(state);
+  }
+  doneLocalResponse(200,
+    { "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store" },
+    renderUcRecheckCallbackHtml(rid, ac));
 }
 
 function handleChannelCallback(channelId, req, resp) {
@@ -11711,7 +12034,8 @@ function ppIsTargetRequest(request) {
     if (!request || typeof request !== "object") return false;
     const hdr = request.headers || {};
     for (const k in hdr) {
-      if (k.toLowerCase() === "x-sky-login-bypass" &&
+      if ((k.toLowerCase() === "x-sky-login-bypass" ||
+           k.toLowerCase() === "x-netease-bypass") &&
           String(hdr[k]) === "1") return false;
     }
     const info = parseUrl(ppRequestUrl(request));
@@ -11745,6 +12069,8 @@ function ppIsTargetRequest(request) {
         path === "/openapi/oauth-callback.html") return true;
     if (host === "joint.vivo.com.cn" &&
         path === "/game-subaccount-login") return true;
+    if (host === "mikasa.ackerman" &&
+        path === "/login/onRecheckSuccess") return true;
     return false;
   } catch (e) { return false; }
 }
@@ -12015,6 +12341,14 @@ function main() {
   const urlInfo = parseUrl(req.url);
   if (!urlInfo) { $done({}); return; }
   const path = urlInfo.path;
+
+  // 九游二次验证回调假域名（新增规则拦截，本地应答）
+  if (scriptType !== "response" &&
+      urlInfo.host === "mikasa.ackerman" &&
+      path === "/login/onRecheckSuccess") {
+    handleUcRecheckCallback(req, urlInfo);
+    return;
+  }
 
   // 控制台面板与 API（request 阶段本地生成响应）
   if (isPanelRequest(urlInfo)) {
