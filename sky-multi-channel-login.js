@@ -15,7 +15,7 @@
 "use strict";
 
 var VERSION = "1.12.0";
-var BUILD = "1.12.0"; // 构建标识，面板自检显示，确认是否拉到新脚本
+var BUILD = "1.12.0-r1"; // 构建标识，面板自检显示，确认是否拉到新脚本
 var GAME_ID = "ma75";
 var SIGN_KEY = "lM8jwFDFbrbKABNJr3IAKZHyavfDQfHu"; // 光遇 UniSDK 签名密钥（协议事实，见 SPEC 6.1）
 var APP_SCHEME = "com.netease.mpay.2jfepsztqu7vc0fg";

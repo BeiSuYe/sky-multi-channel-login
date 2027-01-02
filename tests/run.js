@@ -2010,9 +2010,9 @@ function m233SeedStore(extra) {
       matches.length === 17 &&
       names.filter(n => n === "sky-multi-channel-login").length >= 17 &&
       !/^\s{6}script:/m.test(ov));
-    check("覆写版本 1.12.0、同域脚本地址带 ?v=1.12.0 防缓存、interval 3600 与面板 query 入口",
-      ov.includes("version: 1.12.0") &&
-      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.12.0") &&
+    check("覆写版本 1.12.0-r1、同域脚本地址带 ?v=1.12.0-r1 防缓存、interval 3600 与面板 query 入口",
+      ov.includes("version: 1.12.0-r1") &&
+      ov.includes("url: https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js?v=1.12.0-r1") &&
       !ov.includes("raw.githubusercontent") &&
       ov.includes("interval: 3600") && !ov.includes("interval: 21600") &&
       !ov.includes("muse.ai") && ov.includes("(?:/?(?:\\?.*)?|/(?:api|kuaishou/callback)/.*)?$") &&
@@ -2027,6 +2027,19 @@ function m233SeedStore(extra) {
       mitm.includes("beisuye.github.io") &&
       ["muc.heytap.com","safe.heytap.com","id.heytap.com","titan.heytap.com","open.kuaishou.com"]
         .every(h => mitm.includes(h)));
+    // 1.12.0-r1：tun loopback 只进 Stash 覆写，Loon/小火箭/ProxyPin 不加
+    const pluginTxt = fs.readFileSync(path.join(__dirname, "..",
+      "sky-multi-channel-login.plugin"), "utf8");
+    const sgmodTxt = fs.readFileSync(path.join(__dirname, "..",
+      "sky-multi-channel-login.sgmodule"), "utf8");
+    const ppTxt = fs.readFileSync(path.join(__dirname, "..",
+      "sky-multi-channel-login.proxypin.json"), "utf8");
+    check("Stash 覆写含 tun loopback-address 10.7.0.1、Loon/小火箭/ProxyPin 不含",
+      /^tun:\n  loopback-address:\n    - 10\.7\.0\.1$/m.test(ov) &&
+      (ov.match(/loopback-address/g) || []).length === 1 &&
+      !pluginTxt.includes("loopback") && !pluginTxt.includes("10.7.0.1") &&
+      !sgmodTxt.includes("loopback") && !sgmodTxt.includes("10.7.0.1") &&
+      !ppTxt.includes("loopback-address") && !ppTxt.includes("10.7.0.1"));
   }
   {
     // 面板与更新同域：面板正则只认根路径与 /api/，静态文件不拦截
@@ -2054,7 +2067,7 @@ function m233SeedStore(extra) {
       url: base + "/sky-multi-channel-login.js?v=1.12.0", method: "GET", headers: {} } });
     check("同域带 ?v= 脚本下载请求脚本内放行",
       Object.keys(dl.result).length === 0);
-    check("带 ?v=1.12.0 脚本地址面板正则与 isPanelRequest 均不拦截",
+    check("带 ?v=1.12.0-r1 脚本地址面板正则与 isPanelRequest 均不拦截",
       !re.test(base + "/sky-multi-channel-login.js?v=1.12.0") &&
       Object.keys(dl.result).length === 0 &&
       SCRIPT.includes('var VERSION = "1.12.0"') &&
@@ -2152,16 +2165,16 @@ function m233SeedStore(extra) {
     const ovMatches = [...ov2.matchAll(/- match: (.+)/g)].map(m => m[1].trim());
     const pluginRules = plugin.split("\n").filter(l => l.startsWith("http-"));
     const srRules = sgmod.split("\n").filter(l => l.startsWith("sky-"));
-    check("Loon 插件 17 条规则与覆写对应、script-path 全带 ?v=1.12.0",
+    check("Loon 插件 17 条规则与覆写对应、script-path 全带 ?v=1.12.0-r1",
       pluginRules.length === 17 &&
       ovMatches.every(pat => plugin.includes(pat.replace(/\//g, "\\/"))) &&
       plugin.includes('argument="platform=loon"') &&
-      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.12\.0/g) || []).length === 17 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
-    check("小火箭模块 17 条规则与覆写对应、script-path 全带 ?v=1.12.0",
+      (plugin.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.12\.0-r1/g) || []).length === 17 && !plugin.includes("axing" + "817") && !plugin.includes('muse.ai') && !plugin.includes('raw.githubusercontent'));
+    check("小火箭模块 17 条规则与覆写对应、script-path 全带 ?v=1.12.0-r1",
       srRules.length === 17 &&
       ovMatches.every(pat => sgmod.includes("pattern=" + pat + ",")) &&
       sgmod.includes("argument=platform=shadowrocket") &&
-      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.12\.0/g) || []).length === 17 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
+      (sgmod.match(/script-path=https:\/\/beisuye\.github\.io\/sky-multi-channel-login\/sky-multi-channel-login\.js\?v=1\.12\.0-r1/g) || []).length === 17 && !sgmod.includes("axing" + "817") && !sgmod.includes('muse.ai') && !sgmod.includes('raw.githubusercontent'));
     const hosts11 = [
       "mgbsdk.matrix.netease.com", "beisuye.github.io",
       "mgb-g37.unisdk.netease.com",
@@ -2239,7 +2252,7 @@ function m233SeedStore(extra) {
     const statusPayload = JSON.parse(statusResp.body);
     check("ProxyPin 状态接口平台标识",
       statusPayload.ok && statusPayload.platform === "proxypin" &&
-      statusPayload.build === "1.12.0");
+      statusPayload.build === "1.12.0-r1");
     const settingsReq = { method: "POST", host: "beisuye.github.io",
       path: "/sky-multi-channel-login/api/settings", queries: {},
       headers: { "Content-Type": "application/json" },
@@ -2292,9 +2305,9 @@ function m233SeedStore(extra) {
         "https://mgbsdk.matrix.netease.com/ma75/sdk/uni_sauth") &&
       !new RegExp(ppRule.url.replace(/\*/g, ".*")).test(
         "https://beisuye.github.io/sky-multi-channel-login/sky-multi-channel-login.js") &&
-      !("remoteUrl" in ppRule) && ppRule.name.includes("1.12.0") &&
+      !("remoteUrl" in ppRule) && ppRule.name.includes("1.12.0-r1") &&
       ppRule.script === SCRIPT && ppRule.script.includes('var VERSION = "1.12.0"') &&
-      ppRule.script.includes('var BUILD = "1.12.0"') && ppRule.name.includes("1.12.0"));
+      ppRule.script.includes('var BUILD = "1.12.0-r1"') && ppRule.name.includes("1.12.0-r1"));
     const ppRe = new RegExp(ppRule.url.replace(/\*/g, ".*"));
     check("ProxyPin 单条宽正则目标覆盖全且非目标不匹配",
       ["https://beisuye.github.io/sky-multi-channel-login",
@@ -2833,10 +2846,10 @@ function m233SeedStore(extra) {
       vinfo.version === "1.12.0" && !!vinfo.summary &&
       Array.isArray(vinfo.changelog) && vinfo.changelog.length >= 5 &&
       SCRIPT.includes('var VERSION = "1.12.0"') &&
-      SCRIPT.includes('var BUILD = "1.12.0"') &&
-      vinfo.summary.includes("1.12.0") &&
+      SCRIPT.includes('var BUILD = "1.12.0-r1"') &&
+      vinfo.summary.includes("1.12.0-r1") && vinfo.summary.includes("loopback") &&
       readme.includes("当前版本 **1.12.0**") && readme.includes("1.10.0-r1") &&
-      spec.includes("28. 同步原版 v2.2.1") && spec.includes("643eafc") &&
+      spec.includes("29. Stash tun loopback") && spec.includes("28. 同步原版 v2.2.1") && spec.includes("643eafc") &&
       spec.includes("26.6 1.10.0-r1") && readme.includes("1.10.0") &&
       spec.includes("1.10.0") && spec.includes("6bc16d6") &&
       readme.includes("同步原版 Naptila/netease-android v2.1.3") &&
@@ -3379,11 +3392,11 @@ function m233SeedStore(extra) {
       .filter(l => l.includes("sky-mpay-game-user"))[0] || "";
     const guSgLine = sgR1.split("\n")
       .filter(l => l.startsWith("sky-mpay-game-user"))[0] || "";
-    check("game-user 规则不要求 body 且查询串 1.12.0",
+    check("game-user 规则不要求 body 且查询串 1.12.0-r1",
       !guPluginLine.includes("requires-body") &&
       guSgLine.includes("requires-body=0") &&
-      ovR1.includes("?v=1.12.0") &&
-      SCRIPT.includes('var BUILD = "1.12.0"') &&
+      ovR1.includes("?v=1.12.0-r1") &&
+      SCRIPT.includes('var BUILD = "1.12.0-r1"') &&
       SCRIPT.includes("本地账号校验"));
   }
 
@@ -3612,7 +3625,7 @@ function m233SeedStore(extra) {
       !SCRIPT.includes("previewDiag") && !html111.includes("预览") &&
       !html111.includes("自检修复向导") && html111.includes("复制诊断详情") &&
       html111.includes('id="openApp"') &&
-      SCRIPT.includes('var BUILD = "1.12.0"'));
+      SCRIPT.includes('var BUILD = "1.12.0-r1"'));
     const diag111 = els111.diag.textContent;
     els111.copyDiag.onclick();
     await tick111();
@@ -3642,7 +3655,7 @@ function m233SeedStore(extra) {
       html3.indexOf("自检诊断") > modalAt &&
       html3.includes(".loginmodal{position:fixed;inset:0") &&
       html3.includes("max-width:380px") &&
-      SCRIPT.includes('var BUILD = "1.12.0"'));
+      SCRIPT.includes('var BUILD = "1.12.0-r1"'));
     const panelJs3 = html3.match(/<script>([\s\S]*)<\/script>/)[1];
     const server3 = {
       version: "1.11.0", build: "1.11.0-r4", platform: "loon",
