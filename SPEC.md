@@ -1,7 +1,7 @@
 # Sky Multi-Channel Login 机制拆解与架构规格
 
 > 网易多游戏多渠道登入器（自研净室重写版）规格书
-> 当前发布版本：1.12.0，构建标识 1.12.0-r1（以仓库根目录 `version.json` 为准；脚本 `VERSION`、三平台规则文件版本与脚本 URL 查询串、README 版本行与更新记录须同值。版本号只在大改动时升级，小修改不升版；本文档修订本身不升版本号）
+> 当前发布版本：1.12.0，构建标识 1.12.0-r2（以仓库根目录 `version.json` 为准；脚本 `VERSION`、三平台规则文件版本与脚本 URL 查询串、README 版本行与更新记录须同值。版本号只在大改动时升级，小修改不升版；本文档修订本身不升版本号）
 > 形态：Stash（.stoverride）/ Loon（.plugin）/ Shadowrocket（.sgmodule）/ ProxyPin（.proxypin.json）四平台共用同一份脚本 `sky-multi-channel-login.js`，核心登录逻辑不分叉，平台差异收敛在脚本适配层；控制台唯一入口 https://beisuye.github.io/sky-multi-channel-login/ ；不越狱、不改 IPA、不重签名。
 > 托管：公开仓库 `BeiSuYe/sky-multi-channel-login` 与 GitHub Pages 同域托管面板 `index.html`、脚本、三平台规则文件与 `version.json`；私有备份仓库同步备份，不作为对外分发入口。用户导入一次后经订阅刷新自动拉取脚本更新，面板「检查更新」为手动触发（见 3.3、8.3、20.6）。
 
@@ -1326,22 +1326,16 @@ savedQrSauth 指针。华为已通路径回归保护：签名原始
 华为秒登回归；SkyLine 插件与登入器不要同时启用。
 未实测不声称可用。
 
-## 29. Stash tun loopback（1.12.0-r1）
+## 29. 撤回 r1 Stash tun 段（1.12.0-r2）
 
-小修不升主版。Stash 覆写顶层新增：
-
-```yaml
-tun:
-  loopback-address:
-    - 10.7.0.1
-```
-
-只加 Stash 覆写，Loon 插件不加，小火箭模块与
-ProxyPin 配置规则不变；主脚本逻辑、17 条规则
-pattern、MITM 11 域名不变。构建标识 1.12.0-r1，
-查询串 `?v=1.12.0-r1` 防缓存，ProxyPin 纯内嵌
-重新生成无 remoteUrl。Stash 用户刷新覆写订阅
-更新、重连 Stash 使 tun 生效；Loon/小火箭刷新
+纠正小修不升主版。1.12.0-r1 在 Stash 覆写顶层
+新增的 tun 段已撤回，覆写恢复 1.12.0 原样，
+该配置不加入本项目；Loon 插件、小火箭模块与
+ProxyPin 配置本来就未加，保持不变。主脚本逻辑、
+17 条规则 pattern、MITM 11 域名不变。构建标识
+1.12.0-r2，查询串 `?v=1.12.0-r2` 防缓存，
+ProxyPin 纯内嵌重新生成无 remoteUrl。Stash 用户
+刷新覆写订阅更新后重连 Stash；Loon/小火箭刷新
 订阅拉新脚本，ProxyPin 删旧规则重导入确认构建
-标识 1.12.0-r1。真机待验证 loopback 生效与华为
-秒登回归，未实测不声称可用。
+标识 1.12.0-r2。真机待验证华为秒登回归，
+未实测不声称可用。
